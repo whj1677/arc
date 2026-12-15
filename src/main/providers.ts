@@ -4,6 +4,7 @@ import { spawn, execFile, type ChildProcessWithoutNullStreams } from 'node:child
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { StringDecoder } from 'node:string_decoder';
 import type { CodexPreferences, CodexReasoningEffortPreference, ProviderProfile, Run, Snapshot, Annotation } from '../shared';
@@ -105,6 +106,7 @@ async function probeCodex(configured?:string,cwd?:string):Promise<ProviderProfil
     if(!help.includes('--output-schema')||!help.includes('--json')||!help.includes('read-only'))throw new Error('版本缺少所需 exec 能力');
     if(!mcpHelpOut.stdout.includes('--json'))throw new Error('版本缺少 mcp list --json 能力，无法校验只读工具范围');
     const auth=authOut?redact((authOut.stdout+authOut.stderr).trim()):'需要在 Codex 客户端/CLI 登录';
+    const loggedIn=auth.includes('Logged in');
     return {
       ...base,
       provider_id:'codex',
@@ -114,8 +116,8 @@ async function probeCodex(configured?:string,cwd?:string):Promise<ProviderProfil
       path:file,
       version,
       auth,
-      status:auth.includes('Logged in')?'available':'auth_required',
-      reason:'版本和登录探测不等于工程分析验收。使用本地快照；模型服务会接收所选源码。',
+      status:loggedIn?'available':'auth_required',
+      reason:loggedIn?'版本和登录探测不等于工程分析验收。使用本地快照；模型服务会接收所选源码。':'本机 Codex 尚未登录；请点击「一键登录 Codex」完成授权后再检测。',
       capabilities:{
         ...base.capabilities,
         submit_task:'native: exec',
@@ -138,6 +140,32 @@ async function probeCodex(configured?:string,cwd?:string):Promise<ProviderProfil
       reason:redact((e as Error).message),
     };
   }
+}
+
+export async function launchCodexLogin(configured?:string,signal?:AbortSignal,onUrl?:(url:string)=>void):Promise<{url?:string}> {
+  const program=await locate('codex',configured);
+  if(signal?.aborted)throw Error('Codex 登录已取消');
+  const child=spawn(program,['login'],{
+    env:codexChildEnvironment(process.env),windowsHide:true,timeout:5*60_000,signal,stdio:['ignore','pipe','pipe'],
+  });
+  let url:string|undefined;
+  for(const input of [child.stdout,child.stderr]){
+    createInterface({input}).on('line',line=>{
+      for(const [link] of line.matchAll(/https?:\/\/[^\s<>"\x1b]+/gi)){
+        if(/^http:\/\/(?:localhost|127\.0\.0\.1):/i.test(link))continue;
+        url=link;
+        onUrl?.(link);
+      }
+    });
+  }
+  return new Promise((resolve,reject)=>{
+    child.once('error',error=>reject(signal?.aborted?Error('Codex 登录已取消'):error));
+    child.once('close',code=>{
+      if(code===0)resolve({url});
+      else if(signal?.aborted)reject(Error('Codex 登录已取消'));
+      else reject(Error(child.killed?'Codex 登录超过 5 分钟，请重试。':'Codex 登录失败，请重试或检查本机 CLI。'));
+    });
+  });
 }
 
 export class JsonLines {

@@ -11,6 +11,7 @@ async function fixture(runner:typeof runCodex){
   const temp=path.resolve('.test-data');await fs.mkdir(temp,{recursive:true});const directory=await fs.mkdtemp(path.join(temp,'feature-development-')),root=path.join(directory,'source');await fs.mkdir(root);
   await fs.writeFile(path.join(root,'main.ts'),'export const value=1;\n');
   const service=new ArcService(path.join(directory,'data'),path.resolve('.'),()=>{},runner),project=await service.openProject(root),{feature,scenario}=service.addFeature(project.project_id,'数值更新','核对数值更新的入口和状态变化');
+  await service.engineering.connect(project.project_id);
   service.store.put('provider','codex',{provider_id:'codex',requested_name:'codex',product:'test double',status:'available',path:process.execPath,version:'test',reason:'orchestration only',transport:'test',auth:'test',capabilities:{},checked_at:new Date().toISOString()});
   return {directory,root,service,project,feature,scenario};
 }

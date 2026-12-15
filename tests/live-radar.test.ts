@@ -526,6 +526,7 @@ test('workspace impact MCP checks the grant, reads the live index and returns a 
   const bridge = new ArcMcpBridge(arc, process.cwd());
   const tool = 'arc_workspace_impact';
   assert.equal(bridgeTools.find(item => item.name === tool)?.annotations.readOnlyHint, true);
+  await arc.engineering.connect(project.project_id);
   await assert.rejects(bridge.call(tool, { workspace_path: root }), /授权/);
   await bridge.enable(project.project_id);
   const overview = arc.overview(project.project_id);

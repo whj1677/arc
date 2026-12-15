@@ -6,7 +6,7 @@ export const diagramExportOperation = 'export_diagram_file';
 export const architectureOperations = [
   'architecture_get', 'architecture_save', 'architecture_versions', 'architecture_restore',
   'architecture_delete_impact', 'architecture_branches',
-  'architecture_check_updates', 'architecture_update_affected', 'architecture_review_resolve',
+  'architecture_check_updates', 'architecture_update_affected', 'architecture_update_cancel', 'architecture_review_resolve',
 ] as const;
 type Operation = typeof architectureOperations[number];
 
@@ -34,6 +34,8 @@ export async function architectureIpc(service: ArcService, operation: Operation,
   switch (operation) {
     case 'architecture_check_updates':
       return service.checkArchitectureUpdates(project, { branchKey: branch });
+    case 'architecture_update_cancel':
+      return { cancelled: service.cancelArchitectureUpdate(project, branch) };
     case 'architecture_update_affected': {
       const modules = args.module_ids, retry = args.retry_failed_only;
       if (modules !== undefined && !Array.isArray(modules)) throw Error('module_ids 必须是模块标识数组');

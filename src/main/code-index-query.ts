@@ -13,6 +13,9 @@ export function codeIndexSummary(index: CodeIndex): CodeIndexSummary {
     total_files: index.files.length,
     total_symbols: index.symbols.length,
     total_calls: index.calls.length,
+    parse_error_count: index.parse_errors.length,
+    parse_errors: index.parse_errors.slice(0, 20),
+    shared_state_count: index.shared_states.length,
   };
 }
 

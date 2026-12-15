@@ -104,6 +104,10 @@ export class DevelopmentService {
     private readonly codexAnalysis=runCodex,private readonly dshWeb=runDshWeb,
     private readonly hostVerify:typeof runHostVerification|undefined=runner===runDevelopmentCodex?runHostVerification:undefined,
     private readonly diffReview:typeof reviewDevelopmentDiff|undefined=runner===runDevelopmentCodex?reviewDevelopmentDiff:undefined){}
+  hasActiveTaskWork(projectId:string) {
+    return this.starting.size>0&&this.store.all<WorkspaceBinding>('engineering_workspace')
+      .some(workspace=>workspace.project_id===projectId&&this.starting.has(workspace.workspace_id));
+  }
   private event(attemptId:string,value:any){this.engineering.appendAttemptEvent(attemptId,JSON.parse(redact(JSON.stringify(value))));this.emit({type:'development_event',attempt_id:attemptId});}
   private async logCommand(directory:string,command:DevelopmentCommand){
     const log=`${directory}/${id('command')}.log`;

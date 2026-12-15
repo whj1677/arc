@@ -77,7 +77,53 @@ export function decode(bytes: Uint8Array) {
   catch { throw new Error('非 UTF-8 文本，未提供可靠行定位'); }
 }
 export const linesOf = (text: string) => { const lines = text.split(/\r\n|\n|\r/); if (lines.at(-1) === '') lines.pop(); return lines; };
-async function ignoredByGit(root:string, strictGit = false) {
+interface GitIgnore {
+  isIgnored(relPath:string, isDir?:boolean):boolean;
+  fallback:boolean;
+}
+
+function ignorePattern(pattern:string) {
+  const anchored=pattern.includes('/');
+  const parts=pattern.replace(/^\//,'').split('/');
+  const source=parts.map((part,index)=>{
+    const last=index===parts.length-1;
+    if(part==='**')return last?'.*':'(?:[^/]+/)*';
+    return part.replace(/\*+|\?|[.\\^$+(){}|[\]]/g,token=>
+      token[0]==='*'?'[^/]*':token==='?'?'[^/]':'\\'+token)+(last?'':'/');
+  }).join('');
+  return new RegExp((anchored?'^':'(?:^|/)')+source+'$',process.platform==='win32'?'i':'');
+}
+
+async function builtinGitIgnore(root:string):Promise<GitIgnore> {
+  const rules:{prefix:string;pattern:RegExp;directory:boolean;negated:boolean}[]=[];
+  let hasGit=false;
+  function isIgnored(file:string,isDir=false) {
+    const rule=rules.findLast(r=>(!r.directory||isDir)&&file.startsWith(r.prefix)&&r.pattern.test(file.slice(r.prefix.length)));
+    return !!rule&&!rule.negated;
+  }
+  async function load(dir:string,prefix:string) {
+    const entries=await sourceDirectoryEntries(dir)??[];
+    if(entries.some(entry=>entry.name==='.git'))hasGit=true;
+    if(entries.some(entry=>entry.name==='.gitignore'&&entry.isFile())){
+      const text=await fs.readFile(await safeFile(root,prefix+'.gitignore'),'utf8');
+      for(const line of text.split(/\r?\n/)){
+        if(line.startsWith('#'))continue;
+        const negated=line.startsWith('!');
+        const rule=line.slice(negated?1:0).trimEnd();
+        const pattern=rule.replace(/\/$/,'');
+        if(pattern)rules.push({prefix,pattern:ignorePattern(pattern),directory:rule.endsWith('/'),negated});
+      }
+    }
+    for(const entry of entries){
+      if(!entry.isDirectory()||excludedEntry(entry.name)||isIgnored(prefix+entry.name,true))continue;
+      await load(path.join(dir,entry.name),prefix+entry.name+'/');
+    }
+  }
+  await load(root,'');
+  return {isIgnored,fallback:hasGit||rules.length>0};
+}
+
+export async function ignoredByGit(root:string, strictGit = false):Promise<GitIgnore> {
   // Ask Git for ignored, untracked paths. Tracked files remain eligible even
   // when they match a later ignore rule. A non-worktree root yields no Git
   // exclusions; do not recurse into nested worktrees to discover their rules.
@@ -86,17 +132,19 @@ async function ignoredByGit(root:string, strictGit = false) {
     const {stdout}=await exec(await locate('git'),['--no-optional-locks','-c','core.fsmonitor=false','-C',root,'ls-files','--others','--ignored','--exclude-standard','--directory','-z'],{windowsHide:true,timeout:10000,maxBuffer:8*1024*1024});
     for(const entry of stdout.split('\0').filter(Boolean))gitIgnored.add(entry.replace(/\/$/,''));
   } catch (error) {
-    if (strictGit) throw error;
-    // Non-Git snapshots retain the ordinary exclusions.
+    const {code}=error as {code?:string|number};
+    if(!strictGit&&code==='ENOENT')return builtinGitIgnore(root);
+    // Non-worktrees and roots inside an ignored parent can both exit 128.
+    if(strictGit||code!==128)throw error;
   }
-  return gitIgnored;
+  return {isIgnored:file=>gitIgnored.has(file),fallback:false};
 }
 export async function* workspacePaths(root:string, includePath?: (file:string)=>boolean, strictGit = false): AsyncGenerator<string> {
   const gitIgnored=await ignoredByGit(root, strictGit);
   async function* walk(dir:string,prefix=''): AsyncGenerator<string> {
     for(const entry of await sourceDirectoryEntries(dir)??[]){
       const rel=prefix?`${prefix}/${entry.name}`:entry.name;
-      if(gitIgnored.has(rel)||excludedEntry(entry.name)||entry.isSymbolicLink())continue;
+      if(gitIgnored.isIgnored(rel,entry.isDirectory())||excludedEntry(entry.name)||entry.isSymbolicLink())continue;
       if(includePath && !includePath(rel))continue;
       if(entry.isDirectory())yield* walk(path.join(dir,entry.name),rel);
       else if(entry.isFile())yield rel;
@@ -123,7 +171,7 @@ export async function workspaceFiles(root:string, snapshot?:Snapshot) {
   return {fingerprint:sha(JSON.stringify([...files].sort(([a],[b])=>a<b?-1:a>b?1:0))),assets};
 }
 
-export async function workspaceGitDirectory(root:string):Promise<string|null> {
+export async function workspaceGitDirectory(root:string,options?:{allowMissingGit?:boolean}):Promise<string|null> {
   try {
     const {stdout}=await exec(await locate('git'),['-C',root,'rev-parse','--git-common-dir'],{windowsHide:true,timeout:10000});
     return path.resolve(root,stdout.trim());
@@ -137,6 +185,7 @@ export async function workspaceGitDirectory(root:string):Promise<string|null> {
       throw error;
     }
     if(failure.code!=='ENOENT')throw error;
+    if(options?.allowMissingGit)return null;
     for(let directory=root;;directory=path.dirname(directory)){
       try{await fs.lstat(path.join(directory,'.git'));}
       catch(error){
@@ -180,7 +229,7 @@ export async function capture(rootPath: string, projectId: string, storage: stri
     for (const entry of entries) {
       abort();
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if(gitIgnored.has(rel)){excluded.push({path:rel,reason:'Git 忽略的未跟踪文件或目录，不进入源码快照'});continue;}
+      if(gitIgnored.isIgnored(rel,entry.isDirectory())){excluded.push({path:rel,reason:'Git 忽略的文件或目录，不进入源码快照'});continue;}
       if (excludedEntry(entry.name)) { excluded.push({path:rel,reason:'构建/临时/依赖/状态/凭据默认排除'}); continue; }
       if (entry.isSymbolicLink()) { excluded.push({path:rel,reason:'符号链接/重解析点不进入快照'}); continue; }
       if (entry.isDirectory()) { await walk(path.join(directory,entry.name),rel); continue; }
@@ -210,7 +259,7 @@ export async function capture(rootPath: string, projectId: string, storage: stri
       abort();
       if (excludedEntry(entry.name) || entry.isSymbolicLink()) continue;
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
-      if(gitIgnored.has(rel))continue;
+      if(gitIgnored.isIgnored(rel,entry.isDirectory()))continue;
       if (entry.isDirectory()) { await verify(path.join(directory,entry.name),rel); continue; }
       if (!entry.isFile()) continue;
       const input = await safeFile(root,rel), stat = await fs.stat(input);
@@ -228,6 +277,7 @@ export async function capture(rootPath: string, projectId: string, storage: stri
   let commit: string|null=null, dirty: string|null=null;
   try { commit = (await exec(await locate('git'),['-C',root,'rev-parse','HEAD'],{windowsHide:true,timeout:5000})).stdout.trim(); dirty = (await exec(await locate('git'),['--no-optional-locks','-C',root,'status','--porcelain=v1','--untracked-files=normal'],{windowsHide:true,timeout:5000,maxBuffer:1024*1024})).stdout.trim(); } catch { /* A non-Git project is valid; identity is not guessed. */ }
   const snapshot: Snapshot = {source_snapshot_id:snapshotId,project_id:projectId,captured_at:now(),root_path:root,files,excluded,fingerprint:sha(JSON.stringify([files.map(f=>[f.path,f.content_sha256]),buildConfig])),commit,dirty,build_config:buildConfig,consistency:'verified'};
+  if(gitIgnored.fallback)snapshot.git_ignore_fallback=true;
   await fs.mkdir(destination,{recursive:true});
   progress?.(files.length);
   return snapshot;
@@ -249,7 +299,7 @@ export async function freshness(snapshot: Snapshot) {
     for(const entry of await sourceDirectoryEntries(directory)??[]){
       if(excludedEntry(entry.name)||entry.isSymbolicLink())continue;
       const rel=prefix?`${prefix}/${entry.name}`:entry.name;
-      if(gitIgnored.has(rel))continue;
+      if(gitIgnored.isIgnored(rel,entry.isDirectory()))continue;
       if(entry.isDirectory()){await walk(path.join(directory,entry.name),rel);continue;}
       if(!entry.isFile())continue;
       if(expected.has(rel)){

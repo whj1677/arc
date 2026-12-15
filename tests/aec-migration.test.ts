@@ -167,6 +167,7 @@ test('bundled checker verifies a real ARC bridge task and fails clearly after di
   let bridgeClosed = false;
   try {
     const project = await service.openProject(root);
+    await service.engineering.connect(project.project_id);
     await bridge.start(); await bridge.enable(project.project_id);
     await applyAecRuleMigration(root, (await scanAecLegacy(root)).rules);
     await installArcAgentRules(root, {connectionFile:bridge.connectionFile});

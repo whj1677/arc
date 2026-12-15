@@ -82,6 +82,8 @@ export class ArcMcpBridge {
   readonly connectionId=id('mcp');
   private token=randomBytes(32).toString('hex');
   private server?:http.Server;
+  private ready?:Promise<void>;
+  private startupError?:Error;
   private closed=false;
   readonly connectionFile:string;
   private inFlight=new Map<string,{digest:string;task:Promise<unknown>}>();
@@ -126,6 +128,8 @@ export class ArcMcpBridge {
       queue:this.dispatch.items(projectId)};
   }
   async queueDevelopment(args:any,mode:'codex_desktop'|'mcp'='codex_desktop',operation:'start'|'revise_behavior'='start'){
+    await this.ready;
+    if(this.startupError)throw this.startupError;
     const engineering=this.service.engineering;
     const revision=operation==='revise_behavior'?engineering.task(args.task_id):undefined;
     const workspace=revision?await engineering.resolve({project_id:args.project_id,workspace_path:revision.workspace_path})
@@ -199,8 +203,25 @@ export class ArcMcpBridge {
     }
     return item;
   }
-  status(){const grant=this.service.store.maybe<any>('setting','mcp-access');return {enabled:!!grant?.enabled,project_id:grant?.project_id,development_projects:this.developmentGrants(),connection_file:this.connectionFile,server_name:'arc',transport:'stdio → authenticated loopback',model_control:'由 Agent 对话界面选择；MCP 未验证模型与推理强度',registered:grant?.registered||false};}
-  async start(){
+  private connectionStatus(){
+    const grant=this.service.store.maybe<any>('setting','mcp-access');
+    return {enabled:!this.startupError&&!!grant?.enabled,project_id:grant?.project_id,development_projects:this.developmentGrants(),
+      connection_file:this.connectionFile,server_name:'arc',transport:'stdio → authenticated loopback',
+      model_control:'由 Agent 对话界面选择；MCP 未验证模型与推理强度',registered:grant?.registered||false,
+      ...(this.startupError&&{error:this.startupError.message})};
+  }
+  async status(){
+    await this.ready;
+    return this.connectionStatus();
+  }
+  start(){
+    return this.ready??=this.listen().catch((error:Error)=>{
+      this.startupError=Error('Arc MCP 启动失败：'+redact(error.message));
+      if(this.server?.listening)this.server.close();
+      console.warn(this.startupError.message);
+    });
+  }
+  private async listen(){
     this.server=http.createServer(async(req,res)=>{
       res.setHeader('Content-Type','application/json');
       if(req.method!=='POST'||req.url!=='/tool'||req.headers.origin||req.headers.authorization!==`Bearer ${this.token}`){res.writeHead(403);res.end(JSON.stringify({error:'Arc MCP 未授权'}));return;}
@@ -225,6 +246,8 @@ export class ArcMcpBridge {
   async pendingWrites(){const values=[];for(const file of this.connectionFiles())values.push(...(await pendingDevelopmentWrites(file)).map(({value})=>({task_id:value.args.task_id,submission_key:value.args.submission_key,created_at:value.created_at,saved:'pending_sync',error:value.error})));return values;}
   async flushPending(){const values=[];for(const file of this.connectionFiles())values.push(...await flushDevelopmentWrites(file,request=>this.call(request.name,request.args,request.client,request.completion_binding??null)));this.service.changed();return values;}
   async enable(projectId:string,register=false,program?:string){
+    await this.ready;
+    if(this.startupError)throw this.startupError;
     const project=this.service.store.get<Project>('project',projectId);
     if(project.fictional)throw Error('演示工程不向真实 Agent 授权');
     if(register){
@@ -246,19 +269,36 @@ export class ArcMcpBridge {
         '--',nodeRuntime.command,script,this.connectionFile],{windowsHide:true,timeout:10000});
     }
     this.service.store.transaction(()=>{
+      if(register)this.service.store.get('project',projectId);
       const previous=this.service.store.maybe<any>('setting','mcp-access');
       const authorized=this.developmentGrants();
       this.service.store.put('setting','mcp-access',{project_id:projectId,enabled:true,registered:register||!!previous?.registered});
       this.service.store.put('setting','mcp-development-access',[...new Set([...authorized,projectId])]);
     });
     this.service.changed();
-    return this.status();
+    return this.connectionStatus();
   }
   private revokeRuns(projectId?:string){
     for(const run of this.service.store.all<Run>('run'))if((!projectId||run.binding.project_id===projectId)&&
       run.origin==='mcp'&&run.mcp_connection_id===this.connectionId&&['running','validating'].includes(run.status))void this.service.cancel(run.binding.run_id);
   }
-  disable(){const current=this.status();if(current.project_id)this.revokeRuns(current.project_id);this.service.store.put('setting','mcp-development-access',this.developmentGrants().filter(project=>project!==current.project_id));this.service.store.put('setting','mcp-access',{...current,enabled:false});this.service.changed();return this.status();}
+  disable(){
+    const current=this.connectionStatus();
+    if(current.project_id)this.revokeRuns(current.project_id);
+    this.service.store.put('setting','mcp-development-access',this.developmentGrants().filter(project=>project!==current.project_id));
+    this.service.store.put('setting','mcp-access',{project_id:current.project_id,registered:current.registered,enabled:false});
+    this.service.changed();
+    return this.connectionStatus();
+  }
+  revokeProject(projectId:string){
+    const store=this.service.store;
+    const grants=this.developmentGrants();
+    if(grants.includes(projectId))store.put('setting','mcp-development-access',grants.filter(id=>id!==projectId));
+    const current=store.maybe<{project_id:string;registered:boolean}>('setting','mcp-access');
+    if(current?.project_id===projectId)store.put('setting','mcp-access',{enabled:false,registered:current.registered});
+    if(store.maybe<{project_id:string}>('setting','mcp-requested-analysis')?.project_id===projectId)
+      store.put('setting','mcp-requested-analysis',null);
+  }
   private developmentGrants():string[]{const stored=this.service.store.maybe<string[]>('setting','mcp-development-access');if(stored)return stored;const grant=this.service.store.maybe<any>('setting','mcp-access');return grant?.enabled?[grant.project_id]:[];}
   private authorizeDevelopment(projectId:string){if(!this.developmentGrants().includes(projectId))throw Error('请先在 ARC 中授权此实际工作区给 Agent；界面选择不会授权其他工程');}
   private grant(){const grant=this.service.store.maybe<any>('setting','mcp-access');if(!grant?.enabled)throw Error('请先在 Arc 中授权当前工程给 Agent MCP');return grant;}
@@ -443,7 +483,7 @@ export class ArcMcpBridge {
       })),
       requested_questions:waiting.map(q=>({question_id:q.question_id,question:q.question,scenario_id:q.scenario_id,target:q.target,result_id:q.result_id,source_snapshot_id:q.source_snapshot_id,instruction:'这是用户在 ARC 登记的阅读追问；传 question_id 给 arc_begin_analysis 领取，只返回该任务的轻量合同。'})),
       requested_analysis:requestedScene&&!requestedScene.archived?{scenario_id:requestedScene.scenario_id,title:requestedScene.title,question:requestedScene.question,source_snapshot_id:requested.source_snapshot_id,development_task_id:requested.development_task_id,project_analysis:requested.project_analysis===true,instruction:requested.project_analysis===true?'用户已在 ARC 启动本次完整工程分析。请领取所示场景并沿提交回执的 next_analysis 在当前对话连续分析已排定的功能。':'用户在功能目录中选中了此功能；仅当本次对话要求展开所选功能时，将此 scenario_id 传给 arc_begin_analysis。若带 development_task_id，可原样传入，或只沿此场景领取，ARC 都会绑定原开发任务；不得改领阅读追问。不要批量分析其他功能。'}:null,
-      project,scenarios:this.service.data().scenarios.filter(s=>s.project_id===project.project_id&&!s.archived),connection:this.status(),instructions:'在当前 Agent 对话选择模型和推理强度，再领取任务。分析只读冻结源码；把公开进度和最终结果写回 Arc。MCP 不暴露或控制 Agent 内部推理。'};
+      project,scenarios:this.service.data().scenarios.filter(s=>s.project_id===project.project_id&&!s.archived),connection:this.connectionStatus(),instructions:'在当前 Agent 对话选择模型和推理强度，再领取任务。分析只读冻结源码；把公开进度和最终结果写回 Arc。MCP 不暴露或控制 Agent 内部推理。'};
     if(name==='arc_begin_analysis'){
       // An explicit local configuration label, never proof of host identity.
       const provider=client?.configured_provider||'codex';
@@ -567,7 +607,12 @@ export class ArcMcpBridge {
       try{return await task;}catch(e){const latest=this.service.store.get<Run>('run',run.binding.run_id);if(['running','validating'].includes(latest.status)){latest.status='failed';latest.ended_at=now();latest.error=redact((e as Error).message);this.service.store.put('run',run.binding.run_id,latest);this.recordDevelopmentWalkthrough(run,latest);this.service.changed();}throw e;}finally{this.inFlight.delete(run.binding.run_id);this.service.finishExternalWalkthrough(run.binding.run_id);}
     }
   }
-  async close(){this.dispatch.close();this.closed=true;this.revokeRuns();await Promise.allSettled([...this.inFlight.values()].map(x=>x.task));if(this.server)await new Promise<void>(resolve=>this.server!.close(()=>resolve()));}
+  async close(){
+    await this.ready;
+    this.dispatch.close();this.closed=true;this.revokeRuns();
+    await Promise.allSettled([...this.inFlight.values()].map(x=>x.task));
+    if(this.server?.listening)await new Promise<void>(resolve=>this.server!.close(()=>resolve()));
+  }
 }
 
 const developmentAnalysisInstructions=' 这是开发结束后的同功能复核。任务目标和旧说明只是历史意图；沿本次冻结源码重新核对入口、条件、所有相关状态写入与读取点、失败或超时和恢复，不只看 diff 或局部正确分支。检查通用入口和校验前写入是否抵消局部修复；矛盾与证据不足明确写入 claims.limitations / gaps。不同中断、回调、周期任务和队列入口不得串成同步调用链。';

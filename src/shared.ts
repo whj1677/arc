@@ -15,11 +15,15 @@ export interface CodeIndexSummary {
   total_files: number;
   total_symbols: number;
   total_calls: number;
+  parse_error_count?: number;
+  parse_errors?: { file: string; reason: string }[];
+  shared_state_count?: number;
 }
 export interface Snapshot {
   source_snapshot_id: string; project_id: string; captured_at: string; root_path: string;
   files: SourceFile[]; excluded: { path: string; reason: string }[]; fingerprint: string;
   commit: string | null; dirty: string | null; build_config: string; consistency: 'verified';
+  git_ignore_fallback?: boolean;
 }
 export interface Project { project_id: string; name: string; root_path: string; snapshot_id: string; fictional: boolean; build_config: string; created_at: string; overview_scenario_id?:string }
 export interface Feature { feature_id: string; project_id: string; name: string; archived: boolean; sort_order: number; discovery?: {result_id:string;node_id:string;source_snapshot_id:string} }
@@ -138,7 +142,7 @@ export function selectedSceneExplanation(scene: Explanation[], reading: Pick<Rea
     return scene.find(e => e.result_id === reading.result_id);
   return scene.findLast(e => explanationOnBranch(e, branch));
 }
-export interface ProjectFreshness { snapshot_id: string; changed_files: string[]; checked_at: string }
+export interface ProjectFreshness { snapshot_id: string; changed_files: string[]; checked_at: string; workspace_missing?: boolean; reason?: string }
 export type ProgramPathKey = 'codex_path' | 'dsh_path' | 'node_path' | 'git_path';
 export type ProviderPathConfig = Partial<Record<ProgramPathKey, string>>;
 export type RuntimeToolStatus = { id: 'node' | 'git'; label: string; status: 'available' | 'missing'; path?: string; version?: string; reason?: string };

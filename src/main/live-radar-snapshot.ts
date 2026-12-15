@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Snapshot } from '../shared';
 import { allowedPath, previewLimit, worktreeStamp, type Change } from './live-radar-git';
-import { decode, excludedEntry, safeFile, sha, sourceDirectoryEntries } from './snapshot';
+import { decode, excludedEntry, ignoredByGit, safeFile, sha, sourceDirectoryEntries } from './snapshot';
 
 function frozenFile(storage: string, snapshot: Snapshot, file: string) {
   const id = snapshot.source_snapshot_id;
@@ -45,6 +45,7 @@ export async function snapshotPreview(storage: string, snapshot: Snapshot, file:
 }
 
 export async function snapshotChanges(root: string, snapshot: Snapshot) {
+  const ignore = await ignoredByGit(root);
   const remaining = new Map(snapshot.files.map(file => [file.path, file]));
   const excluded = new Set(snapshot.excluded.map(item => item.path));
   const changes: Change[] = [];
@@ -54,7 +55,7 @@ export async function snapshotChanges(root: string, snapshot: Snapshot) {
     for (const item of await sourceDirectoryEntries(dir) ?? []) {
       if (excludedEntry(item.name) || item.isSymbolicLink()) continue;
       const file = prefix + item.name;
-      if (!allowedPath(file)) continue;
+      if (!allowedPath(file) || ignore.isIgnored(file, item.isDirectory())) continue;
       const full = path.join(dir, item.name);
       if (item.isDirectory()) { await walk(full, file + '/'); continue; }
       if (!item.isFile()) continue;

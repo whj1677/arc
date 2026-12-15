@@ -380,6 +380,7 @@ test('delete impact reports feature evidence; edits reach analysis, Q&A and auth
     question:'Which modules are planned?',mode:'mcp',submission_key:'arch-question'});
   const bridge=new ArcMcpBridge(service,path.resolve('.'));
   try {
+    await service.engineering.connect(p);
     await bridge.enable(p);
     const external=await bridge.call('arc_engineering_context',{workspace_path:root,project_id:p});
     assert.ok(external.workspace && external.entries && external.analysis_refs);

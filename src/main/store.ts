@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { now } from './ids';
@@ -10,9 +11,11 @@ export { id, now } from './ids';
 
 export class Store {
   readonly db: DatabaseSync;
+  private readonly file: string;
   constructor(readonly directory: string) {
     fs.mkdirSync(directory, { recursive: true });
-    this.db = new DatabaseSync(path.join(directory, 'arc.sqlite'));
+    this.file = path.resolve(directory, 'arc.sqlite');
+    this.db = new DatabaseSync(this.file);
     const version = (this.db.prepare('PRAGMA user_version').get() as any).user_version;
     if (version > 2) { this.db.close(); throw new Error(`数据库版本 ${version} 高于本程序支持的 2，已保留原数据。`); }
     this.db.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
@@ -174,9 +177,20 @@ export class Store {
     ) SELECT path,start,count FROM reads WHERE path IS NOT NULL GROUP BY path ORDER BY min(sequence) LIMIT ?`).all(runId,limit) as {path:string;start:number;count:number}[];
   }
   nextSequence(runId:string) { return Number((this.db.prepare('SELECT COALESCE(MAX(sequence),0)+1 AS n FROM events WHERE run_id=?').get(runId) as any).n); }
-  backup(destination: string) {
-    // VACUUM INTO makes a consistent SQLite backup, including committed WAL state.
-    this.db.prepare('VACUUM INTO ?').run(destination);
+  backup(target: string) {
+    const dest = path.resolve(target);
+    if (process.platform === 'win32' ? dest.toLowerCase() === this.file.toLowerCase() : dest === this.file) {
+      throw new Error('备份目标不能是正在使用的 ARC 数据库');
+    }
+    const temp = `${dest}.${randomUUID()}.tmp`;
+    try {
+      // VACUUM INTO includes committed WAL state in the backup.
+      this.db.prepare('VACUUM INTO ?').run(temp);
+      fs.renameSync(temp, dest);
+    } catch (error) {
+      try { fs.rmSync(temp, { force: true }); } catch { /* Preserve the backup error. */ }
+      throw error;
+    }
   }
   close() { this.db.close(); }
 }

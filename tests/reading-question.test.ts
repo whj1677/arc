@@ -118,7 +118,7 @@ test('reading routes local engines and explicit external modes with the bridge i
       assert.equal(run.status,'completed');
       assert.equal(run.origin,undefined);
     }
-    assert.equal(bridge.status().enabled,false);
+    assert.equal((await bridge.status()).enabled,false);
     assert.deepEqual(bridge.dispatch.items(),[]);
 
     await bridge.enable(project.project_id);
@@ -163,7 +163,7 @@ test('reading question freezes selected explanation and clues, carries answers f
   const reopened=new ArcService(service.directory,path.resolve('.'));try{
     assert.equal(reopened.data().questions!.length,2);assert.equal(reopened.store.get('run',next.run_id).status,'waiting_agent');
     assert.equal(reopened.data().questions![0].answer!.evidence[0].content_sha256,snapshot.files[0].content_sha256);
-  }finally{reopened.store.close();}
+  }finally{await reopened.shutdown();reopened.store.close();}
   await bridge.close();
 });
 

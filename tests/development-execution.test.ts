@@ -109,6 +109,7 @@ test('external development scopes real workspace, preserves reading path and rec
   const directory=await temporary(),source=path.join(directory,'工作 区');await fs.mkdir(source);await fs.writeFile(path.join(source,'main.ts'),'export const value=1;\n');
   const service=new ArcService(path.join(directory,'data'),path.resolve('.')),project=await service.openProject(source),bridge=new ArcMcpBridge(service,path.resolve('.'));
   try{
+    await service.engineering.connect(project.project_id);
     await bridge.start();await bridge.enable(project.project_id);
     const context=await bridge.call('arc_engineering_context',{workspace_path:source});assert.equal(context.project_id,project.project_id);
     await assert.rejects(bridge.call('arc_engineering_context',{workspace_path:directory}),/绑定|归属/);
@@ -120,6 +121,7 @@ test('external development scopes real workspace, preserves reading path and rec
     assert.throws(()=>service.engineering.startAttempt(otherTask.task_id,{provider_id:'codex',model:'test',origin:'arc'}),/已有开发任务/);
     const second=path.join(directory,'second');await fs.mkdir(second);await fs.writeFile(path.join(second,'b.ts'),'export const b=1;');
     const secondProject=await service.openProject(second);
+    await service.engineering.connect(secondProject.project_id);
     await assert.rejects(bridge.call('arc_engineering_context',{workspace_path:second}),/授权/);
     await bridge.enable(secondProject.project_id);
     const independent=await bridge.call('arc_begin_development',{workspace_path:second,goal:'different workspace',submission_key:'second'});
@@ -142,7 +144,9 @@ for(const changedAfterQueue of [false,true])test(`queued completion across ARC r
   execFileSync('git',['-C',source,'init'],{stdio:'ignore',windowsHide:true});
   let service=new ArcService(data,path.resolve('.')),bridge=new ArcMcpBridge(service,path.resolve('.'));
   try{
-    const project=await service.openProject(source);await bridge.start();await bridge.enable(project.project_id);
+    const project=await service.openProject(source);
+    await service.engineering.connect(project.project_id);
+    await bridge.start();await bridge.enable(project.project_id);
     const task=await bridge.call('arc_begin_development',{workspace_path:source,goal:'external change while ARC is closed',submission_key:'begin'}),connectionFile=bridge.connectionFile;
     await bridge.close();await service.shutdown();service.store.close();
     await fs.writeFile(path.join(source,'main.ts'),'export const value=2;\n');

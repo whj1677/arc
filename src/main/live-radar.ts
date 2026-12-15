@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { computeAstCallGraphDiff, computeStructureDiff, type TaskHudImpact, type WalkthroughDiffNode } from '../development-hud';
-import type { WorkspaceBinding } from '../engineering';
+import { isWorkspaceUnbound } from './workspace-binding';
 import type { LiveFileDiff, LiveWorkspaceRadar, RadarMode } from '../live-radar';
 import type { Project, Snapshot, SourceEditor } from '../shared';
 import { ambiguousCHeader, assembleCodeIndex, hasCppSources, parseSourceUnit, supportsSourceFile, type SourceUnit } from './code-index';
@@ -11,7 +11,7 @@ import {
   allowedPath, blobPreview, blobs, commitChanges, git, gitOptional, previewLimit, treeFiles, validateRef,
   worktreeChangedMessage, worktreeChanges, worktreeDirectories, worktreePreview, worktreeStamp, type Change, type GitTree,
 } from './live-radar-git';
-import { decode, safeFile, sha, sourceDirectoryEntries, workspaceGitDirectory } from './snapshot';
+import { decode, ignoredByGit, safeFile, sha, sourceDirectoryEntries, workspaceGitDirectory } from './snapshot';
 import { snapshotChanges, snapshotPreview, snapshotTree } from './live-radar-snapshot';
 import { openSourceInEditor } from './source-editor';
 import type { Store } from './store';
@@ -23,21 +23,30 @@ export type RadarOptions = { mode?: RadarMode; commit?: string; previousFingerpr
 export interface FileDiffOptions { base_ref: string; target_ref: string; path: string; fingerprint?: string }
 
 function boundProject(store: Store, projectId: string) {
-  if (store.all<WorkspaceBinding>('engineering_workspace').some(w => w.project_id === projectId && w.status === 'unbound')) {
+  if (isWorkspaceUnbound(store, projectId)) {
     throw Error('恢复的工程尚未重新绑定本机工作区，请先重新绑定后再使用变更雷达');
   }
   return store.get<Project>('project', projectId);
 }
 
 async function gitWorkspace(root: string) {
-  const directory = await workspaceGitDirectory(root);
+  const directory = await workspaceGitDirectory(root, {allowMissingGit: true});
   if (directory) return {root, directory, prefix: ''};
   const children = (await sourceDirectoryEntries(root) ?? []).filter(entry =>
     !entry.name.startsWith('.') && allowedPath(entry.name));
   if (children.length !== 1 || !children[0].isDirectory()) return;
   const child = children[0].name, nested = path.join(root, child);
-  const nestedDirectory = await workspaceGitDirectory(nested);
+  const nestedDirectory = await workspaceGitDirectory(nested, {allowMissingGit: true});
   if (nestedDirectory) return {root: nested, directory: nestedDirectory, prefix: child + '/'};
+}
+
+// A direct read does not walk the parent directories as the snapshot scanner does.
+async function checkSnapshotPath(root: string, file: string) {
+  const ignore = await ignoredByGit(root);
+  for (let i = file.indexOf('/'); i >= 0; i = file.indexOf('/', i + 1)) {
+    if (ignore.isIgnored(file.slice(0, i), true)) throw Error('文件被 Git 忽略');
+  }
+  if (ignore.isIgnored(file)) throw Error('文件被 Git 忽略');
 }
 
 function localPath(file: string, prefix: string) {
@@ -390,6 +399,7 @@ export async function readLiveFileDiff(store: Store, storage: string, projectId:
   const project = boundProject(store, projectId);
   const repo = await gitWorkspace(project.root_path);
   const root = repo?.root ?? project.root_path, file = localPath(options.path, repo?.prefix ?? '');
+  if (!repo && (target_ref === 'WORKTREE' || base_ref === 'WORKTREE')) await checkSnapshotPath(root, file);
   const snapshot = repo ? null : projectSnapshot(store, project);
   if (target_ref === 'SNAPSHOT' || (base_ref === 'SNAPSHOT' && (!snapshot || target_ref !== 'WORKTREE'))) throw Error('无效快照比较');
   let scannedBase = base_ref;
@@ -442,6 +452,7 @@ export async function openLiveWorkspaceFile(store: Store, projectId: string, fil
   const root = boundProject(store, projectId).root_path;
   if (!await worktreeDirectories(root)(path.posix.dirname(filePath))) throw Error('文件不在工程源码范围内');
   const repo = await gitWorkspace(root);
+  if (!repo) await checkSnapshotPath(root, filePath);
   if (repo && await gitOptional(repo.root, 'check-ignore', '-q', '--', localPath(filePath, repo.prefix)) !== null) throw Error('文件被 Git 忽略');
   const file = await safeFile(root, filePath);
   return openSourceInEditor(file, line, editor, openPath);

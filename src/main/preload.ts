@@ -7,6 +7,8 @@ for (const operation of ['engineering_task_behavior_update','development_run_che
 for (const operation of ['workspace_live_radar', 'workspace_live_diff', 'workspace_open_file']) operations.add(operation);
 operations.add('walkthrough_feature_refresh');
 operations.add('source_open_editor');
+for (const operation of ['project_rebind','project_remove','code_index_symbols','code_index_call_graph',
+  'codex_login','codex_login_cancel','feature_breakdown_cancel']) operations.add(operation);
 operations.add(diagramExportOperation);
 for (const operation of architectureOperations) operations.add(operation);
 contextBridge.exposeInMainWorld('arc', {

@@ -25,6 +25,7 @@ async function fixture(){
   await fs.writeFile(path.join(source,'main.ts'),'export const value=1;\n');await fs.writeFile(path.join(source,'README.md'),'Test fixture only\n');
   await exec('git',['init',source],{windowsHide:true});await exec('git',['-C',source,'add','.'],{windowsHide:true});await exec('git',['-C',source,'-c','user.name=ARC Test','-c','user.email=arc-test@example.invalid','commit','-m','fixture'],{windowsHide:true});
   const service=new ArcService(path.join(directory,'data'),path.resolve('.')),project=await service.openProject(source);
+  await service.engineering.connect(project.project_id);
   return {directory,source,service,project,close:async()=>{await service.shutdown();service.store.close();await fs.rm(directory,{recursive:true,force:true});}};
 }
 const completed=(taskId:string,verification:any[]=[])=>({code:0,raw:'{}',stderr:'',commands:[],session_id:'simulated-session',result:{task_id:taskId,status:'completed' as const,summary:'Test change',decisions:[],unresolved:[],verification}});
@@ -409,7 +410,7 @@ test('branch movement during configuration blocks launch without silently rebind
 });
 
 test('concurrent user entry edits preserve completed code results, real verification and logs on writeback conflict',async()=>{
-  const f=await fixture();await f.service.engineering.connect(f.project.project_id);
+  const f=await fixture();
   const initial=await f.service.engineering.saveEntry({project_id:f.project.project_id,category:'design',key:'Shared design',text:'Original proposal',expected_version:0,submission_key:'initial-design'},'user');
   const runner:typeof runDevelopmentCodex=async options=>{
     await fs.writeFile(path.join(f.source,'main.ts'),'export const value=2;\n');

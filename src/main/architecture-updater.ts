@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
-  architectureUpdateStatus, moduleReferencePaths, type ArchitectureDocument, type CodeBaseline,
+  architectureUpdateStatus, moduleReferencePaths, normalizeBranchKey, type ArchitectureDocument, type CodeBaseline,
   type CodeBinding, type ReviewItem, type UpdateRunRecord,
 } from '../architecture-workspace';
 import type { Explanation, Project, Snapshot, SourceEvidence } from '../shared';
+import { isWorkspaceUnbound } from './workspace-binding';
 import { detectArchitectureChanges, detectWorkspaceGitState, frozenManifest, type ArchitectureDetection } from './architecture-change-detector';
 import { analyzeArchitectureImpact, architectureFileOwners, captureArchitectureSnapshot } from './architecture-impact';
 import { reviewTargetChanged } from './architecture-review';
@@ -109,11 +110,40 @@ function reviewNotice(doc: ArchitectureDocument, snapshot: Snapshot, category: '
 }
 
 export class ArchitectureUpdater {
-  private readonly running = new Set<string>();
+  private readonly running = new Map<string, AbortController>();
+  private readonly jobs = new Map<Promise<unknown>, string>();
   constructor(private readonly store: Store, private readonly analyzer: IncrementalSemanticAnalyzer,
     private readonly load: (projectId: string, opts?: { branchKey?: string }) => Promise<ArchitectureDocument>,
     private readonly save: (projectId: string, doc: ArchitectureDocument, expectedVersion: number) => ArchitectureDocument,
     private readonly changed: () => void) {}
+
+  private async track<T>(projectId: string, job: Promise<T>) {
+    this.jobs.set(job, projectId);
+    try { return await job; }
+    finally { this.jobs.delete(job); }
+  }
+
+  isRunning(projectId: string) {
+    return [...this.jobs.values()].includes(projectId);
+  }
+
+  cancel(projectId: string, branchKey?: string) {
+    const prefix = encodeURIComponent(projectId) + ':';
+    const branch = branchKey === undefined ? undefined : prefix + normalizeBranchKey(branchKey);
+    let cancelled = false;
+    for (const [key, controller] of this.running) {
+      if (branch === undefined ? key.startsWith(prefix) : key === branch || key === prefix) {
+        controller.abort(Error('架构增量更新已取消'));
+        cancelled = true;
+      }
+    }
+    return cancelled;
+  }
+
+  async cancelAll() {
+    for (const controller of this.running.values()) controller.abort(Error('架构增量更新已取消'));
+    await Promise.allSettled(this.jobs.keys());
+  }
 
   private persistCheckState(doc: ArchitectureDocument): ArchitectureDocument {
     if (doc.version === 0) return doc;
@@ -122,8 +152,10 @@ export class ArchitectureUpdater {
     return saved;
   }
 
-  private async inputs(projectId: string, branchKey?: string) {
+  private async inputs(projectId: string, branchKey?: string, signal?: AbortSignal) {
     const project = this.store.get<Project>('project', projectId);
+    if (isWorkspaceUnbound(this.store, projectId)) throw Error('恢复的工程尚未重新绑定本机目录，请先重新绑定工作区后再检查或更新架构');
+    if (signal && project.fictional) throw Error('演示工程不支持调用模型增量更新架构');
     if (branchKey === undefined) {
       try { branchKey = (await detectWorkspaceGitState(project.root_path)).branchKey; }
       catch (error) {
@@ -134,7 +166,9 @@ export class ArchitectureUpdater {
         branchKey = saved[0].branch_key;
       }
     }
+    signal?.throwIfAborted();
     const doc = await this.load(projectId, { branchKey });
+    if (signal && !doc.baseline) throw Error('当前架构尚无分析基线，请先完成首次工程分析或采用分析结果建立基线后再增量更新');
     // Older saved manifests only included known source extensions. Project the
     // original frozen files through today's bindings before comparing them.
     const baseSnapshot = doc.baseline && this.store.maybe<Snapshot>('snapshot', doc.baseline.snapshot_id);
@@ -146,8 +180,12 @@ export class ArchitectureUpdater {
     return { project, doc, detection };
   }
 
-  async check(projectId: string, opts: { branchKey?: string } = {}) {
-    const { project, doc, detection } = await this.inputs(projectId, opts.branchKey);
+  check(projectId: string, opts: { branchKey?: string } = {}) {
+    return this.track(projectId, this.checkState(projectId, opts.branchKey));
+  }
+
+  private async checkState(projectId: string, branchKey?: string) {
+    const { project, doc, detection } = await this.inputs(projectId, branchKey);
     const impact = await analyzeArchitectureImpact({ project, doc, detection, rootPath: project.root_path, store: this.store });
     const latest = this.store.getArchitectureDocById(doc.id) ?? doc;
     if (latest.baseline?.snapshot_id !== doc.baseline?.snapshot_id) throw Error('检查期间架构基线已更新，请重新检查变更');
@@ -160,18 +198,34 @@ export class ArchitectureUpdater {
     return { document: this.persistCheckState(latest), detection, impact };
   }
 
-  async update(projectId: string, opts: ArchitectureUpdateOptions = {}) {
+  update(projectId: string, opts: ArchitectureUpdateOptions = {}) {
+    return this.track(projectId, this.startUpdate(projectId, opts));
+  }
+
+  private async startUpdate(projectId: string, opts: ArchitectureUpdateOptions) {
     const started_at = now();
-    const { project, doc, detection } = await this.inputs(projectId, opts.branchKey);
-    if (this.running.has(doc.id)) throw Error('该分支已有架构更新正在执行');
-    if (opts.moduleIds?.some(moduleId => !doc.modules.some(mod => mod.id === moduleId))) throw Error('指定的架构模块不存在');
-    this.running.add(doc.id);
-    try { return await this.run(project, doc, detection, opts, started_at); }
-    finally { this.running.delete(doc.id); }
+    const prefix = encodeURIComponent(projectId) + ':';
+    let key = prefix + (opts.branchKey === undefined ? '' : normalizeBranchKey(opts.branchKey));
+    const controller = new AbortController();
+    if (this.running.has(key)) throw Error('该分支已有架构更新正在执行');
+    this.running.set(key, controller);
+    try {
+      const { project, doc, detection } = await this.inputs(projectId, opts.branchKey, controller.signal);
+      controller.signal.throwIfAborted();
+      const resolvedKey = prefix + normalizeBranchKey(doc.branch_key);
+      if (key !== resolvedKey) {
+        this.running.delete(key);
+        if (this.running.has(resolvedKey)) throw Error('该分支已有架构更新正在执行');
+        key = resolvedKey;
+        this.running.set(key, controller);
+      }
+      if (opts.moduleIds?.some(moduleId => !doc.modules.some(mod => mod.id === moduleId))) throw Error('指定的架构模块不存在');
+      return await this.run(project, doc, detection, opts, started_at, controller.signal);
+    } finally { this.running.delete(key); }
   }
 
   private async run(project: Project, doc: ArchitectureDocument, detection: ArchitectureDetection,
-    opts: ArchitectureUpdateOptions, started_at: string) {
+    opts: ArchitectureUpdateOptions, started_at: string, signal: AbortSignal) {
     const { project_id: projectId, root_path: rootPath } = project;
     const store = this.store, previous = doc.last_update;
     if (!detection.detection_summary.detection_reliable) {
@@ -182,6 +236,7 @@ export class ArchitectureUpdater {
       throw Error('无法可靠检测工作区变更：' + detection.detection_summary.detection_error);
     }
     const snapshot = await captureArchitectureSnapshot(project, store, detection, doc);
+    signal.throwIfAborted();
     const manifest = frozenManifest(snapshot, doc);
     const git = await detectWorkspaceGitState(rootPath);
     if (!isDeepStrictEqual(git, detection.live_git) || manifest.workspace_fingerprint !== detection.live_workspace_fingerprint) {
@@ -190,6 +245,7 @@ export class ArchitectureUpdater {
     const read_baseline: CodeBaseline = { ...manifest, snapshot_id: snapshot.source_snapshot_id,
       fingerprint: snapshot.fingerprint, captured_at: snapshot.captured_at, commit: git.commit, branch: git.branch, dirty: git.dirty };
     const impact = await analyzeArchitectureImpact({ doc, project, detection, rootPath, store, newSnapshot: snapshot });
+    signal.throwIfAborted();
     const summary = impact.impact_summary;
     const run: UpdateRunRecord = { id: id('update'), started_at, read_baseline, base_doc_version: doc.version,
       detection_summary: detection.detection_summary, impact_summary: summary, post_check_consistent: true,
@@ -214,6 +270,7 @@ export class ArchitectureUpdater {
     const remaining: string[] = [];
     let index: Awaited<ReturnType<typeof getCodeIndex>> | undefined;
     for (const unit of units) {
+      signal.throwIfAborted();
       const key = unitKey(unit);
       const prior = previous?.unit_outcomes?.[key] ?? (unit.kind === 'module' ? previous?.module_outcomes[unit.id] : undefined);
       const failed = prior?.status === 'failed' || unit.kind === 'module' && doc.modules.find(m => m.id === unit.id)?.analysis_status === 'failed';
@@ -237,17 +294,21 @@ export class ArchitectureUpdater {
       }
       try {
         index ??= await getCodeIndex(store.directory, snapshot);
+        signal.throwIfAborted();
         if (!this.analyzer.countsModelCalls) run.model_calls++;
-        const input = { doc, snapshot, index, unit, onModelCall: this.analyzer.countsModelCalls ? () => { run.model_calls++; } : undefined };
+        const input = { doc, snapshot, index, unit, signal, onModelCall: this.analyzer.countsModelCalls ? () => { run.model_calls++; } : undefined };
         const proposals = await this.analyzer.analyze(input);
+        signal.throwIfAborted();
         validateSemanticProposals(proposals, input);
         outcomes[key] = { status: 'succeeded' };
         results.push({ unit, proposals });
       } catch (error) {
+        signal.throwIfAborted();
         outcomes[key] = { status: 'failed', error: String(error) };
       }
     }
     const post = await detectArchitectureChanges(rootPath, { ...doc, baseline: read_baseline });
+    signal.throwIfAborted();
     run.post_check_consistent = !!sameReadState(read_baseline, post) && post.live_git.branchKey === doc.branch_key;
     if (!run.post_check_consistent) run.stale_reason = staleReason;
 

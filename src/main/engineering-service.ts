@@ -150,12 +150,28 @@ export class EngineeringService {
       if(task.status==='running'){task.status='interrupted';task.unresolved=[...task.unresolved,attempt.error];this.saveTask(task);}
     }
   }
+  private projectWorkspace(projectId:string) {
+    return this.store.all<WorkspaceBinding>(workspaceKind).find(w=>w.project_id===projectId);
+  }
+  isIndexing(projectId:string) {
+    return this.capturing.has(projectId)||this.scanning.has(projectId)||this.initializing.has(projectId);
+  }
+  hasActiveTaskWork(projectId:string) {
+    const workspace=this.projectWorkspace(projectId);
+    return !!workspace&&(this.rollingBack.has(workspace.root_path)||this.hostChecking.has(workspace.root_path));
+  }
+  async ensureConnectedForProject(projectId:string) {
+    if(!this.projectWorkspace(projectId)&&!this.store.get<Project>('project',projectId).fictional)await this.connect(projectId);
+  }
   async connect(projectId:string):Promise<WorkspaceBinding> {
     const project=this.store.get<Project>('project',projectId);
-    const prior=this.store.all<WorkspaceBinding>(workspaceKind).find(w=>w.project_id===projectId);
-    if(prior)return prior;
+    if(project.fictional)throw Error('演示工程不支持连接本机工作区');
+    if(this.projectWorkspace(projectId))return this.resolve({project_id:projectId});
     const root=await fs.realpath(project.root_path);
-    const common=await workspaceGitDirectory(root);
+    const common=await workspaceGitDirectory(root,{allowMissingGit:true});
+    // The first UI requests for tasks and context can arrive together.
+    this.store.get('project',projectId);
+    if(this.projectWorkspace(projectId))return this.resolve({project_id:projectId});
     const workspace:WorkspaceBinding={workspace_id:id('workspace'),project_id:projectId,root_path:root,status:'bound',git_common_dir:common,created_at:now()};
     this.store.put(workspaceKind,workspace.workspace_id,workspace);
     await this.context({project_id:projectId});return workspace;
@@ -173,7 +189,7 @@ export class EngineeringService {
       if(!workspace)throw Error('此工作区尚未绑定 ARC 工程，请先连接工程。');
       if(input.project_id&&input.project_id!==workspace.project_id)throw Error('工作区与工程归属不一致');
     }
-    else if(input.project_id)workspace=this.store.all<WorkspaceBinding>(workspaceKind).find(w=>w.project_id===input.project_id);
+    else if(input.project_id)workspace=this.projectWorkspace(input.project_id);
     if(!workspace)throw Error('必须指定已连接工程或真实工作区');
     if(workspace.status!=='bound')throw Error('恢复的工程尚未绑定本机工作区，请先重新绑定');
     return workspace;
@@ -187,7 +203,7 @@ export class EngineeringService {
   private async captureStateActual(projectId:string,workspacePath?:string):Promise<CodeState> {
     const workspace=await this.resolve({project_id:projectId,workspace_path:workspacePath});
     const project=this.store.get<Project>('project',projectId);
-    const common=await workspaceGitDirectory(workspace.root_path);
+    const common=await workspaceGitDirectory(workspace.root_path,{allowMissingGit:true});
     let head:string|null=null,branch:string|null=null,dirty:string[]=[];
     if(common){branch=await git(workspace.root_path,['symbolic-ref','--short','-q','HEAD']).catch(()=>null);head=await git(workspace.root_path,['rev-parse','HEAD']).catch(()=>null);
       const modified=await git(workspace.root_path,['diff','--name-only','-z','HEAD']).catch(()=>git(workspace.root_path,['diff','--name-only','-z','--cached']));
@@ -1083,19 +1099,29 @@ export class EngineeringService {
   async rebindWorkspace(projectId:string,rootPath:string) {
     const root=await fs.realpath(rootPath);if(!(await fs.stat(root)).isDirectory())throw Error('请选择工程目录');
     const other=this.store.all<WorkspaceBinding>(workspaceKind).find(w=>w.status==='bound'&&w.project_id!==projectId&&samePath(w.root_path,root));if(other)throw Error('该工作区已绑定另一个工程');
-    const workspace=this.store.all<WorkspaceBinding>(workspaceKind).find(w=>w.project_id===projectId);if(!workspace)throw Error('找不到待绑定工程');
     if(this.tasks({project_id:projectId}).some(t=>t.status==='running'))throw Error('运行中的工程不能重新绑定');
     await this.capturing.get(projectId);await this.scanning.get(projectId);
-    const project=this.store.get<Project>('project',projectId),snapshot=await capture(root,projectId,this.store.directory,project.build_config);
+    const {fictional,build_config}=this.store.get<Project>('project',projectId);
+    if(fictional)throw Error('演示工程不支持重新绑定本机工作区');
+    const snapshot=await capture(root,projectId,this.store.directory,build_config);
     const identity=await workspaceFiles(root,snapshot);
-    const common=await workspaceGitDirectory(root);
-    this.store.transaction(()=>{this.checkWorkspaceAvailable(workspace);workspace.root_path=root;workspace.status='bound';workspace.git_common_dir=common;workspace.rebound_at=now();this.store.put(workspaceKind,workspace.workspace_id,workspace);project.root_path=root;project.snapshot_id=snapshot.source_snapshot_id;this.store.put('snapshot',snapshot.source_snapshot_id,snapshot);this.store.put('project',projectId,project);this.store.db.prepare('DELETE FROM objects WHERE kind=? AND id=?').run('engineering_state',workspace.workspace_id);
+    const common=await workspaceGitDirectory(root,{allowMissingGit:true});
+    const prior=this.projectWorkspace(projectId);
+    const workspace:WorkspaceBinding={workspace_id:prior?.workspace_id??id('workspace'),project_id:projectId,root_path:root,
+      status:'bound',git_common_dir:common,created_at:prior?.created_at??now(),rebound_at:now()};
+    this.store.transaction(()=>{
+      const project=this.store.get<Project>('project',projectId);
+      if(prior)this.checkWorkspaceAvailable(prior);
+      this.store.put(workspaceKind,workspace.workspace_id,workspace);
+      project.root_path=root;project.snapshot_id=snapshot.source_snapshot_id;
+      this.store.put('snapshot',snapshot.source_snapshot_id,snapshot);this.store.put('project',projectId,project);
+      this.store.db.prepare('DELETE FROM objects WHERE kind=? AND id=?').run('engineering_state',workspace.workspace_id);
       for(const task of this.tasks({project_id:projectId})){const beforeState=task.end_state??task.baseline,before=this.store.get<Snapshot>('snapshot',beforeState.snapshot_id),beforeFiles=stateFiles(before,beforeState),afterFiles=stateFiles(snapshot,{assets:identity.assets}),preexisting=new Map((task.rebind_preexisting_files??[]).map(f=>[f.path,f.sha256]));for(const file of new Set([...beforeFiles.keys(),...afterFiles.keys()]))if(beforeFiles.get(file)!==afterFiles.get(file))preexisting.set(file,afterFiles.get(file)??null);task.rebind_preexisting_files=[...preexisting].map(([path,sha256])=>({path,sha256}));task.rebind_source_snapshot_id=snapshot.source_snapshot_id;task.workspace_path=root;this.saveTask(task);}
       for(const explanation of this.store.all<Explanation>('explanation'))if(explanation.result.binding.project_id===projectId){explanation.source_status=this.store.get<Snapshot>('snapshot',explanation.result.binding.source_snapshot_id).fingerprint===snapshot.fingerprint?'current':'needs_review';this.store.put('explanation',explanation.result_id,explanation);}
     });await this.context({project_id:projectId,refresh:true});this.changed();return workspace;
   }
   async exportProject(projectId:string,filePath:string){
-    const workspace=await this.connect(projectId);
+    const workspace=this.projectWorkspace(projectId)??await this.connect(projectId);
     if(!this.store.maybe('engineering_state',workspace.workspace_id))await this.captureState(projectId);
     return exportEngineeringProject(this.store,projectId,filePath);
   }

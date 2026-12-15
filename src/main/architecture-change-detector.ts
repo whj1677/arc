@@ -24,7 +24,7 @@ export function workspaceBranchKey(branch?: string | null, commit?: string | nul
 
 const nonGitState = { isGit: false, branch: undefined, branchKey: workspaceBranchKey(), commit: undefined, dirty: false };
 export async function detectWorkspaceGitState(rootPath: string) {
-  if (!await workspaceGitDirectory(rootPath)) return nonGitState;
+  if (!await workspaceGitDirectory(rootPath, {allowMissingGit: true})) return nonGitState;
   const status = await git(rootPath, 'status', '--porcelain=v2', '-z', '--branch', '--no-ahead-behind',
     '--no-renames', '--untracked-files=normal', '--', '.');
   const rows = status.split('\0');

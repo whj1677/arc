@@ -6,7 +6,7 @@ import type { Explanation, Feature, ProviderProfile, Run, Scenario, ScenarioBrea
 import { parseDshReply } from './dsh';
 import type { runDshWeb } from './dsh-web';
 import { promptContext } from './prompt-context';
-import { probeProviders, type ActiveProcess, type runCodex } from './providers';
+import { probeProviders, redact, type ActiveProcess, type runCodex } from './providers';
 import { readSource } from './snapshot';
 import { id, now, type Store } from './store';
 
@@ -84,12 +84,13 @@ export async function proposeScenarios(
   const cached = store.maybe<ProviderProfile>('provider', engine);
   const profile = cached?.status === 'available' && Date.now() - Date.parse(cached.checked_at) < 5 * 60000
     ? cached : (await probeProviders(store.maybe('settings', 'providers') ?? {}, engine))[0];
+  signal.throwIfAborted();
   if (profile.status !== 'available') throw Error(profile.reason);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'arc-breakdown-'));
   let active: ActiveProcess | undefined;
-  const cancel = () => { void active?.cancel().catch(() => {}); };
-  signal.addEventListener('abort', cancel, { once: true });
+  const cancel = () => { void active?.cancel().catch(error => console.warn('无法停止子场景分析', redact(String(error)))); };
   try {
+    signal.throwIfAborted();
     const scene = scenes.find(s => s.kind === 'feature_overview') ?? scenes[0];
     const runId = id('breakdown');
     const run: Run = {
@@ -101,7 +102,11 @@ export async function proposeScenarios(
     const options = {
       run, snapshot, resources, storage: store.directory, prompt, profile, outputSchema: scenarioBreakdownSchema,
       timeoutMs: Math.max(0, 120000 - (Date.now() - startedAt)), shouldStart: () => !signal.aborted,
-      started: (process: ActiveProcess) => { active = process; }, event: () => {},
+      started: (process: ActiveProcess) => {
+        active = process;
+        if (signal.aborted) { cancel(); return; }
+        signal.addEventListener('abort', cancel, { once: true });
+      }, event: () => {},
     };
     const reply = engine === 'codex'
       ? await codexRunner({ ...options, preferences, reasoningEffort: 'low', outputDirectory: directory })
@@ -111,6 +116,7 @@ export async function proposeScenarios(
     const currentTitles = store.all<Scenario>('scenario').filter(s => s.feature_id === feature.feature_id).map(s => s.title);
     const proposals = parseScenarioProposals(engine === 'dsh' ? parseDshReply(reply.raw) : JSON.parse(reply.raw), currentTitles);
     await verifyEntryHints(proposals, snapshot, store.directory);
+    signal.throwIfAborted();
     return { proposals, engine, duration_ms: Date.now() - startedAt };
   } finally {
     signal.removeEventListener('abort', cancel);

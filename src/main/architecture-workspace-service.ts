@@ -9,15 +9,16 @@ import { sha } from './snapshot';
 import { now, type Store } from './store';
 import { architectureBoundPaths, collectInScopeFileHashes, detectWorkspaceGitState, frozenManifest } from './architecture-change-detector';
 import { ArchitectureUpdater, type ArchitectureUpdateOptions } from './architecture-updater';
-import { computeEvidenceFingerprint, createCodexSemanticAnalyzer, type IncrementalSemanticAnalyzer } from './architecture-semantic';
+import { isWorkspaceUnbound } from './workspace-binding';
+import { computeEvidenceFingerprint, createIncrementalSemanticAnalyzer, type IncrementalSemanticAnalyzer } from './architecture-semantic';
 import { resolveArchitectureReviewDecision } from './architecture-review';
 export { collectInScopeFileHashes, detectWorkspaceGitState, workspaceBranchKey } from './architecture-change-detector';
 export { computeEvidenceFingerprint };
 
 export class ArchitectureWorkspaceService {
-  private readonly updater: ArchitectureUpdater;
+  readonly updater: ArchitectureUpdater;
   constructor(private readonly store: Store, private readonly changed: () => void = () => {},
-    analyzer: IncrementalSemanticAnalyzer = createCodexSemanticAnalyzer(store, process.cwd())) {
+    analyzer: IncrementalSemanticAnalyzer = createIncrementalSemanticAnalyzer(store, process.cwd())) {
     this.updater = new ArchitectureUpdater(store, analyzer, this.getArchitectureDocument.bind(this),
       (projectId, doc, version) => this.saveArchitectureDocument(projectId, doc, version, undefined, true), changed);
   }
@@ -41,13 +42,22 @@ export class ArchitectureWorkspaceService {
 
   async getActiveArchitectureBranch(projectId: string) {
     const project = this.store.get<Project>('project', projectId);
+    if (isWorkspaceUnbound(this.store, projectId)) return this.storedBranch(project);
     return (await detectWorkspaceGitState(project.root_path)).branchKey;
+  }
+
+  private storedBranch(project: Project) {
+    const branches = this.listArchitectureBranches(project.project_id);
+    const overview = this.store.latestOverview(project);
+    const key = normalizeBranchKey(overview?.branch_key ?? overview?.architecture_branch);
+    return branches.includes(key) ? key : branches[0] ?? key;
   }
 
   async getArchitectureDocument(projectId: string, opts: { branchKey?: string; version?: number } = {}) {
     const project = this.store.get<Project>('project', projectId);
-    const gitState = opts.branchKey === undefined ? await detectWorkspaceGitState(project.root_path) : undefined;
-    const branchKey = gitState?.branchKey ?? normalizeBranchKey(opts.branchKey);
+    const unbound = isWorkspaceUnbound(this.store, projectId);
+    const gitState = !unbound && opts.branchKey === undefined ? await detectWorkspaceGitState(project.root_path) : undefined;
+    const branchKey = opts.branchKey === undefined ? gitState?.branchKey ?? this.storedBranch(project) : normalizeBranchKey(opts.branchKey);
     const docId = architectureDocId(projectId, branchKey);
     if (opts.version !== undefined) {
       // Check-only updates persist freshness on the head without creating a history row.
@@ -59,7 +69,7 @@ export class ArchitectureWorkspaceService {
     }
     const saved = this.store.getArchitectureDocById(docId);
     if (saved) return saved;
-    const explanation = this.store.latestOverview(project, branchKey);
+    const explanation = unbound ? undefined : this.store.latestOverview(project, branchKey);
     if (!explanation) {
       const at = now();
       const draft: ArchitectureDocument = {

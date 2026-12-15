@@ -41,7 +41,7 @@ test('registered desktop bridge dispatches only explicitly selected desktop runs
   const dshRun=await service.startRun(dsh.scenario_id,'dsh','local-dsh-run');
   assert.equal(localRun.execution_mode,'codex');
   assert.equal(dshRun.provider_id,'dsh');
-  assert.equal(bridge.status().enabled,false);
+  assert.equal((await bridge.status()).enabled,false);
   assert.deepEqual(bridge.dispatch.items(project.project_id),[]);
   const desktop=await service.startRun(external.scenario_id,'codex_desktop','desktop-arc-run');
   assert.equal(desktop.provider_id,'codex');
@@ -173,6 +173,7 @@ test('long event histories retain final messages and monotonic sequence beyond 2
 test('feature development saves exact frozen evidence and rejects a mismatched line',async()=>{
  const {dir,source,service,project,bridge}=await setup();
  try{
+   await service.engineering.connect(project.project_id);
    const {feature,scenario}=service.addFeature(project.project_id,'Value','Review the value');
    const snapshot=service.store.get<import('../src/shared').Snapshot>('snapshot',project.snapshot_id);
    const evidence={evidence_id:'value-evidence',path:'a.ts',line_start:1,line_end:1,source_snapshot_id:snapshot.source_snapshot_id,content_sha256:snapshot.files[0].content_sha256};
@@ -256,6 +257,7 @@ test('MCP-only development waits for a manual claim and keeps the approval gate'
 test('upgrade retains legacy read-only analysis and retires unapproved pending execution without blocking revision',async()=>{
  const {dir,service,project,bridge}=await setup();try{
   const eng=service.engineering;
+  await eng.connect(project.project_id);
   const old=await eng.createTask({project_id:project.project_id,goal:'Old request',submission_key:'old-execution'});
   Object.assign(old,{workflow:'execution',scope:['a.ts']});service.store.put('engineering_task',old.task_id,old);
   const legacy={dispatch_id:'old-queue',project_id:project.project_id,task_id:old.task_id,phase:'execution',scope:['a.ts'],state:'unknown',created_at:old.created_at};

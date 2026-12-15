@@ -31,8 +31,8 @@ async function excludeReferenced(store:Store,candidates:Set<string>) {
 
 // Move out of the live namespace under SQLite's write lock. Removing large
 // trees afterwards keeps recursive filesystem work off the main thread.
-export async function pruneUnreferencedSnapshots(directory:string,store:Store) {
-  const root=path.join(directory,'snapshots'),cutoff=Date.now()-10*60_000;
+export async function pruneUnreferencedSnapshots(directory:string,store:Store,opts:{onlyIds?:Set<string>;ignoreCutoff?:boolean}={}) {
+  const root=path.join(directory,'snapshots'),cutoff=opts.ignoreCutoff?Infinity:Date.now()-10*60_000;
   const rootStat=await fs.lstat(root).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
   if(!rootStat?.isDirectory())return;
   let version=databaseVersion(store);
@@ -40,6 +40,7 @@ export async function pruneUnreferencedSnapshots(directory:string,store:Store) {
   const metadata=store.db.prepare("SELECT json_extract(json,'$.captured_at') AS captured FROM objects WHERE kind='snapshot' AND id=?");
   for(const entry of await fs.readdir(root,{withFileTypes:true})){
     if(!entry.isDirectory())continue;
+    if(opts.onlyIds&&!opts.onlyIds.has(entry.name.replace(/^\.prune-/,'')))continue;
     if(/^\.prune-source-[\w-]+$/.test(entry.name)){pending.push(entry.name);continue;}
     if(!/^source-[\w-]+$/.test(entry.name))continue;
     const stat=await fs.lstat(path.join(root,entry.name)).catch(()=>null);

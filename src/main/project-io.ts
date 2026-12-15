@@ -51,7 +51,10 @@ export async function loadDemoProject(host: ProjectIoHost): Promise<Project> {
     evidence: result.evidence.map(e => ({ ...e, source_snapshot_id: project.snapshot_id })),
   };
   host.store.put('run', runId, run);
-  await host.acceptResult(runId, rebound);
+  const accepted = await host.acceptResult(runId, rebound);
+  if (accepted.status !== 'completed') {
+    throw new Error(`内置演示结果校验失败：${accepted.error || accepted.status}`);
+  }
   return project;
 }
 
@@ -84,7 +87,15 @@ export async function exportProjectBundle(host: ProjectIoHost, projectId: string
     snapshots,
     contents,
   };
-  await fs.writeFile(file, JSON.stringify(bundle, null, 2), { flag: 'wx' });
+  const target = path.resolve(file);
+  const temp = `${target}.${id('pending')}`;
+  try {
+    await fs.writeFile(temp, JSON.stringify(bundle, null, 2), { flag: 'wx' });
+    await fs.rename(temp, target);
+  } catch (error) {
+    await fs.rm(temp, { force: true }).catch(() => {});
+    throw error;
+  }
   return file;
 }
 

@@ -293,7 +293,7 @@ test('Electron checks changes, opens frozen review evidence, retries failed work
   const snapshot = await capture(root, project, data, '');
   try {
     store.put('project', project, { project_id: project, name: '控制器', root_path: root,
-      snapshot_id: snapshot.source_snapshot_id, fictional: true, build_config: '', created_at: at });
+      snapshot_id: snapshot.source_snapshot_id, fictional: false, build_config: '', created_at: at });
     store.put('snapshot', snapshot.source_snapshot_id, snapshot);
     const modules = Object.entries(names).map(([id, name]): ArchitectureModule => ({
       id, name, kind: 'stage', layer: 'core', origin: 'code_analysis', implementation_status: 'implemented',

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { loadCodexModelCatalog } from './codex-models';
-import type { GoalRefinement } from '../engineering';
+import type { EngineeringTask, GoalRefinement } from '../engineering';
 import type {
   AnalysisResult,
   Annotation,
@@ -34,12 +34,12 @@ import type {
 import { activeRunStatuses, hasFunctionGraphs, readingLimits, terminalRunStatuses } from '../shared';
 import { explanationFreshness } from '../freshness';
 import { Store, id, now } from './store';
-import { capture, freshness, readSource, sha } from './snapshot';
+import { capture, freshness, inside, readSource, sha } from './snapshot';
 import { pruneUnreferencedSnapshots } from './snapshot-gc';
 import { getCodeIndex } from './code-index';
-import { codeIndexSummary } from './code-index-query';
+import { codeIndexSummary, getCallGraph, listSymbols } from './code-index-query';
 import { isSupportedNodeVersion, locate, setDefaultExecutableOverrides } from './executables';
-import { makePrompt, probeProviders, redact, runCodex, runCodexPromptRefinement, stopTree, type ActiveProcess } from './providers';
+import { launchCodexLogin, makePrompt, probeProviders, redact, runCodex, runCodexPromptRefinement, stopTree, type ActiveProcess } from './providers';
 import { buildRefinementContext, goalRefinementSchema, parseGoalRefinement, refinementPrompt } from './prompt-refiner';
 import { normalizeTransport, schema, validateResult } from './validation';
 import { discoveredFeature } from '../discovered-feature';
@@ -53,12 +53,14 @@ import { parseDshReply } from './dsh';
 import { runDshWeb } from './dsh-web';
 import { EngineeringService } from './engineering-service';
 import { ArchitectureWorkspaceService } from './architecture-workspace-service';
-import { createCodexSemanticAnalyzer, type IncrementalSemanticAnalyzer } from './architecture-semantic';
+import { isWorkspaceUnbound } from './workspace-binding';
+import { createIncrementalSemanticAnalyzer, type IncrementalSemanticAnalyzer } from './architecture-semantic';
 import type { ArchitectureUpdateOptions } from './architecture-updater';
 import type { ArchitectureDocument } from '../architecture-workspace';
 import { buildTaskHud, previousFeatureResultId } from './development-hud';
 import { buildLiveWorkspaceRadar, liveWorkspaceImpact, openLiveWorkspaceFile, readLiveFileDiff, type FileDiffOptions, type RadarOptions } from './live-radar';
 import { DevelopmentService } from './development-service';
+import type { Dispatch } from './external-dispatch';
 import { ReadingService } from './reading-service';
 import { WalkthroughRefreshCoordinator } from './walkthrough-refresh';
 import { OverviewOrchestrator } from './overview-orchestrator';
@@ -100,11 +102,13 @@ export class ArcService {
   private readonly localWaiters = new Map<string, { priority: boolean; resume: (acquired: boolean) => void }>();
   private checkingProviders = new Map<'codex' | 'dsh', Promise<ProviderProfile[]>>();
   private recentCodeSummary?: { snapshotId: string; fingerprint: string; request: Promise<CodeIndexSummary> };
+  private readonly loadingIndexes = new Map<string, ReturnType<typeof getCodeIndex>>();
   private codexModels = loadCodexModelCatalog();
   private readonly freshnessState = new Map<string, ProjectFreshness>();
   private readonly checkingFreshness = new Map<string, Promise<ProjectFreshness>>();
   private readonly readingService: ReadingService;
-  private readonly breakdowns = new Map<Promise<ScenarioBreakdownResult>, AbortController>();
+  private readonly breakdowns = new Map<string, {projectId: string; task: Promise<ScenarioBreakdownResult>; controller: AbortController}>();
+  private login?: {controller: AbortController; task: Promise<{url?: string}>};
   private readonly walkthroughs: WalkthroughRefreshCoordinator;
   private readonly featureRefreshes = new Map<string, {refreshing: boolean; error?: string}>();
   private readonly overviews: OverviewOrchestrator;
@@ -120,7 +124,7 @@ export class ArcService {
   ) {
     this.store = new Store(directory);
     this.architectureWorkspace = new ArchitectureWorkspaceService(this.store, () => this.changed(),
-      architectureAnalyzer ?? createCodexSemanticAnalyzer(this.store, resources, this.codexRunner));
+      architectureAnalyzer ?? createIncrementalSemanticAnalyzer(this.store, resources, this.codexRunner, this.dshRunner));
     this.snapshotCleanup = pruneUnreferencedSnapshots(directory, this.store)
       .catch(error => console.warn('无法完成未引用快照清理', error));
     this.syncToolPathOverrides();
@@ -266,6 +270,10 @@ export class ArcService {
     return this.architectureWorkspace.updateAffectedArchitecture(projectId, opts);
   }
 
+  cancelArchitectureUpdate(projectId: string, branchKey?: string) {
+    return this.architectureWorkspace.updater.cancel(projectId, branchKey);
+  }
+
   resolveArchitectureReview(projectId: string, opts: Parameters<ArchitectureWorkspaceService['resolveArchitectureReview']>[1]) {
     return this.architectureWorkspace.resolveArchitectureReview(projectId, opts);
   }
@@ -304,7 +312,6 @@ export class ArcService {
     const exists = this.store.all<Project>('project').find(p => p.root_path.toLowerCase() === real.toLowerCase() && p.fictional === fictional);
     if (exists) {
       await this.checkFreshness(exists.project_id);
-      if (!fictional) await this.engineering.connect(exists.project_id);
       return exists;
     }
     const projectId = id('project');
@@ -329,7 +336,6 @@ export class ArcService {
         this.store.put('snapshot', snapshot.source_snapshot_id, snapshot);
       });
       this.freshnessState.set(projectId, { snapshot_id: project.snapshot_id, changed_files: [], checked_at: now() });
-      if (!fictional) await this.engineering.connect(projectId);
       this.changed();
       return project;
     } finally {
@@ -340,6 +346,74 @@ export class ArcService {
 
   cancelIndex(projectId: string) {
     this.indexing.get(projectId)?.abort();
+  }
+
+  async removeProject(projectId: string, onBeforeDelete?: () => void) {
+    const {store} = this;
+    const {db} = store;
+    const {snapshots, runs, tasks} = store.transaction(() => {
+      store.get('project', projectId);
+      const runs = store.all<Run>('run').filter(run => run.binding.project_id === projectId);
+      const tasks = store.all<EngineeringTask>('engineering_task').filter(task => task.project_id === projectId);
+      const snapshots = new Set(db.prepare("SELECT id FROM objects WHERE kind='snapshot' AND json_extract(json,'$.project_id')=?")
+        .all(projectId).map(row => String(row.id)));
+      if (this.indexing.has(projectId) || this.engineering.isIndexing(projectId) || this.architectureWorkspace.updater.isRunning(projectId) ||
+          Array.from(this.loadingIndexes.keys()).some(id => snapshots.has(id)) ||
+          runs.some(run => activeRunStatuses.has(run.status) || this.executing.has(run.binding.run_id) || this.active.has(run.binding.run_id)) ||
+          tasks.some(task => task.status === 'running') ||
+          this.engineering.hasActiveTaskWork(projectId) || this.development.hasActiveTaskWork(projectId) ||
+          store.all<Dispatch>('external_dispatch').some(item => item.project_id === projectId &&
+            ['queued', 'sending', 'awaiting_claim', 'running'].includes(item.state)) ||
+          Array.from(this.breakdowns.values()).some(job => job.projectId === projectId)) {
+        throw Error('工程仍有运行中的任务，请先停止任务或等待完成后再移除');
+      }
+      onBeforeDelete?.();
+      // Resolve indirect ownership before deleting the parent records.
+      db.prepare(`DELETE FROM events WHERE run_id IN (
+        SELECT id FROM objects WHERE (kind='run' AND json_extract(json,'$.binding.project_id')=?)
+          OR (kind='development_attempt' AND json_extract(json,'$.project_id')=?))`).run(projectId, projectId);
+      db.prepare(`DELETE FROM objects WHERE
+        (kind='engineering_state' AND id IN (SELECT id FROM objects WHERE kind='engineering_workspace' AND json_extract(json,'$.project_id')=$id))
+        OR (kind IN ('engineering_mcp_begin','development_submission') AND json_extract(json,'$.task_id') IN
+          (SELECT id FROM objects WHERE kind='engineering_task' AND json_extract(json,'$.project_id')=$id))
+        OR (kind='revision' AND json_extract(json,'$.scenario_id') IN
+          (SELECT id FROM objects WHERE kind='scenario' AND json_extract(json,'$.project_id')=$id))
+        OR (kind='reading' AND (id IN (SELECT id FROM objects WHERE kind='scenario' AND json_extract(json,'$.project_id')=$id)
+          OR instr(id,$id||'/')=1 OR instr(id,'engineering-section-drafts/'||$id||'/')=1
+          OR id IN ('project-session/'||$id,'feature-expand-mode/'||$id,'analysis-provider/'||$id,
+            'engineering-section-drafts/'||$id,'engineering-selection/'||$id,'home-bookmark/'||$id,'engineering-material/'||$id)))`)
+        .run({$id: projectId});
+      db.prepare("DELETE FROM engineering_versions WHERE json_extract(json,'$.project_id')=?").run(projectId);
+      db.prepare(`DELETE FROM objects WHERE ((kind!='reading' OR id='last-session') AND json_extract(json,'$.project_id')=$id)
+        OR (kind='run' AND json_extract(json,'$.binding.project_id')=$id)
+        OR (kind='explanation' AND json_extract(json,'$.result.binding.project_id')=$id)
+        OR (kind IN ('engineering_context_state','engineering_materials_state','project_env_probe','project_env_commands') AND id=$id)`)
+        .run({$id: projectId});
+      return {snapshots, runs, tasks};
+    });
+    this.freshnessState.delete(projectId);
+    if (this.recentCodeSummary && snapshots.has(this.recentCodeSummary.snapshotId)) this.recentCodeSummary = undefined;
+    // Only ARC-owned single path segments are eligible. A linked cache directory
+    // must never redirect a recursive removal into a user's workspace.
+    const cleanup = async (folder: string, name: string) => {
+      const parent = path.join(this.directory, folder), target = path.join(parent, name);
+      if (!/^[\w-]+(?:\.json)?$/.test(name) || !inside(this.directory, target)) return;
+      try {
+        if ((await fs.lstat(parent)).isDirectory()) await fs.rm(target, {recursive: true, force: true});
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('无法删除工程缓存', error);
+      }
+    };
+    await pruneUnreferencedSnapshots(this.directory, store, {onlyIds: snapshots, ignoreCutoff: true})
+      .catch(error => console.warn('无法清理已移除工程的快照', error));
+    for (const snapshot of snapshots) await cleanup('indexes', snapshot + '.json');
+    for (const run of runs) await cleanup('runs', run.binding.run_id);
+    for (const task of tasks) {
+      await cleanup('development', task.task_id);
+      await cleanup('logs', task.task_id);
+    }
+    await cleanup('rollback-assets', sha(projectId));
+    this.changed();
   }
 
   overview(projectId: string) {
@@ -521,6 +595,8 @@ export class ArcService {
   }
 
   async breakdownFeature(featureId: string): Promise<ScenarioBreakdownResult> {
+    const pending = this.breakdowns.get(featureId);
+    if (pending) return pending.task;
     const feature = this.store.get<Feature>('feature', featureId);
     const project = this.store.get<Project>('project', feature.project_id);
     if (project.fictional) throw Error('演示工程不派发真实分析');
@@ -531,8 +607,15 @@ export class ArcService {
     const snapshot = this.store.get<Snapshot>('snapshot', this.analysisSnapshot(scene));
     const controller = new AbortController();
     const task = proposeScenarios(this.store, this.resources, feature, scenes, snapshot, this.codexRunner, this.dshRunner, controller.signal);
-    this.breakdowns.set(task, controller);
-    try { return await task; } finally { this.breakdowns.delete(task); }
+    this.breakdowns.set(featureId, {projectId: project.project_id, task, controller});
+    try { return await task; } finally { this.breakdowns.delete(featureId); }
+  }
+
+  cancelBreakdown(featureId: string): boolean {
+    const pending = this.breakdowns.get(featureId);
+    if (!pending) return false;
+    pending.controller.abort();
+    return true;
   }
 
   addScenario(featureId: string, question: string, title?: string, kind?: 'breakdown') {
@@ -638,6 +721,7 @@ export class ArcService {
   }
 
   async refresh(projectId: string, buildConfig?: string) {
+    if (isWorkspaceUnbound(this.store, projectId)) throw Error('恢复的工程尚未重新绑定本机目录，请先重新绑定工作区后再刷新快照');
     const project = this.store.get<Project>('project', projectId);
     const controller = new AbortController();
     if (this.indexing.has(projectId)) throw new Error('工程索引尚未结束');
@@ -693,9 +777,19 @@ export class ArcService {
   private async scanFreshness(projectId: string): Promise<ProjectFreshness> {
     const project = this.store.get<Project>('project', projectId);
     const snapshot = this.store.get<Snapshot>('snapshot', project.snapshot_id);
-    let changes: string[];
+    let changes: string[] | undefined;
+    let reason: string | undefined;
     try {
-      changes = await freshness(snapshot);
+      if (isWorkspaceUnbound(this.store, projectId)) {
+        reason = '恢复的工程尚未重新绑定本机目录，请先重新绑定工作区';
+      } else {
+        const directory = await fs.stat(snapshot.root_path).catch(error => {
+          if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
+          throw error;
+        });
+        if (directory?.isDirectory()) changes = await freshness(snapshot);
+        else reason = '本机工程目录不存在，请重新绑定工作区';
+      }
     } catch (error) {
       if (this.store.get<Project>('project', projectId).snapshot_id === snapshot.source_snapshot_id) {
         this.store.transaction(() => this.updateExplanationSources(snapshot, undefined));
@@ -711,7 +805,8 @@ export class ArcService {
       throw new Error('检查期间工程快照已更新，请重新检查');
     }
     this.store.transaction(() => this.updateExplanationSources(snapshot, changes));
-    const state = { snapshot_id: currentId, changed_files: changes, checked_at: now() };
+    const state = { snapshot_id: currentId, changed_files: changes ?? [], checked_at: now(),
+      ...(reason && {workspace_missing: true, reason}) };
     this.freshnessState.set(projectId, state);
     this.changed();
     return state;
@@ -721,11 +816,20 @@ export class ArcService {
     return readSource(this.directory, this.store.get('snapshot', snapshotId), file);
   }
 
+  private loadCodeIndex(snapshot: Snapshot) {
+    const id = snapshot.source_snapshot_id;
+    const pending = this.loadingIndexes.get(id);
+    if (pending) return pending;
+    const request = getCodeIndex(this.directory, snapshot).finally(() => this.loadingIndexes.delete(id));
+    this.loadingIndexes.set(id, request);
+    return request;
+  }
+
   async codeIndexSummary(snapshotId: string) {
     const snapshot = this.store.get<Snapshot>('snapshot', snapshotId);
     const recent = this.recentCodeSummary;
     if (recent?.snapshotId === snapshotId && recent.fingerprint === snapshot.fingerprint) return recent.request;
-    const request = getCodeIndex(this.directory, snapshot).then(codeIndexSummary);
+    const request = this.loadCodeIndex(snapshot).then(codeIndexSummary);
     this.recentCodeSummary = {snapshotId, fingerprint: snapshot.fingerprint, request};
     try {
       return await request;
@@ -733,6 +837,16 @@ export class ArcService {
       if (this.recentCodeSummary?.request === request) this.recentCodeSummary = undefined;
       throw error;
     }
+  }
+
+  async codeIndexSymbols(snapshotId: string, args: Parameters<typeof listSymbols>[1] = {}) {
+    const index = await this.loadCodeIndex(this.store.get<Snapshot>('snapshot', snapshotId));
+    return listSymbols(index, {...args, limit: Math.max(1, Math.min(100, Math.trunc(args.limit ?? 40)))});
+  }
+
+  async codeIndexCallGraph(snapshotId: string, args: Parameters<typeof getCallGraph>[1]) {
+    const index = await this.loadCodeIndex(this.store.get<Snapshot>('snapshot', snapshotId));
+    return getCallGraph(index, {...args, limit: Math.max(1, Math.min(60, Math.trunc(args.limit ?? 40)))});
   }
 
   reading(key: string, value?: ReadingState) {
@@ -751,6 +865,26 @@ export class ArcService {
 
   private syncToolPathOverrides(config = this.providerPathConfig()) {
     setDefaultExecutableOverrides({ node: config.node_path, git: config.git_path });
+  }
+
+  launchCodexLogin(configured?: string) {
+    if (this.login) return this.login.task;
+    const controller = new AbortController();
+    const task = launchCodexLogin(configured ?? this.providerPathConfig().codex_path, controller.signal,
+      url => this.emit({type: 'codex_login_url', url}))
+      .then(async result => {
+        await this.probe(configured ? {codex_path: configured} : undefined, 'codex');
+        return result;
+      })
+      .finally(() => { this.login = undefined; });
+    this.login = {controller, task};
+    return task;
+  }
+
+  cancelCodexLogin(): boolean {
+    if (!this.login) return false;
+    this.login.controller.abort();
+    return true;
   }
 
   async probe(config?: Record<string, string>, only?: 'codex' | 'dsh') {
@@ -1477,7 +1611,7 @@ export class ArcService {
       result,
     };
     explanation.source_status = this.explanationSourceStatus(explanation, current,
-      checked?.snapshot_id === project.snapshot_id ? checked.changed_files : undefined);
+      checked?.snapshot_id === project.snapshot_id && !checked.workspace_missing ? checked.changed_files : undefined);
     const children = this.store.transaction(() => {
       run.status = 'completed';
       run.ended_at = now();
@@ -1590,13 +1724,15 @@ export class ArcService {
 
   async shutdown() {
     this.closing = true;
-    for (const controller of this.breakdowns.values()) controller.abort();
+    const architecture = this.architectureWorkspace.updater.cancelAll();
+    this.cancelCodexLogin();
+    for (const {controller} of this.breakdowns.values()) controller.abort();
     for (const run of this.store.all<Run>('run')) this.overviews.cancelUnstartedChild(run);
     await this.development.shutdown();
     for (const controller of this.indexing.values()) controller.abort();
     await Promise.allSettled([...this.executing.keys()].map(k => this.cancel(k)));
     // Wait for real terminal events before the SQLite connection is closed.
-    const pending = Promise.allSettled([...this.executing.values(), ...this.breakdowns.keys()]);
+    const pending = Promise.allSettled([architecture, this.login?.task, ...this.executing.values(), ...Array.from(this.breakdowns.values(), job => job.task)]);
     const timer = setTimeout(() => {
       for (const [runId, active] of this.active) {
         this.event(runId, { type: 'shutdown.local_disconnect', reason: '退出等待超过 12 秒；关闭自有子进程，远端终态以协议记录为准' });
@@ -1608,7 +1744,7 @@ export class ArcService {
     clearTimeout(timer);
     await this.walkthroughs.shutdown();
     await this.snapshotCleanup;
-    await Promise.allSettled(this.checkingFreshness.values());
+    await Promise.allSettled([...this.checkingFreshness.values(), ...this.loadingIndexes.values()]);
     while (this.indexing.size) await new Promise(resolve => setTimeout(resolve, 20));
     setDefaultExecutableOverrides({});
   }

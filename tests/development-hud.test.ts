@@ -555,6 +555,7 @@ test('task HUD connects pre-change impact and saved walkthroughs to their own fr
     await fs.rm(dir, { recursive: true, force: true });
   });
   const project = await service.openProject(root);
+  await service.engineering.connect(project.project_id);
   const { feature, scenario } = service.addFeature(project.project_id, '测量');
   const task = await service.engineering.createTask({
     project_id: project.project_id, goal: '调整测量', scope: [header], submission_key: 'hud-task',
@@ -688,6 +689,7 @@ async function fixture(t: TestContext) {
     await fs.rm(directory, {recursive: true, force: true});
   });
   const project = await service.openProject(root);
+  await service.engineering.connect(project.project_id);
   return {service, bridge, project, root};
 }
 

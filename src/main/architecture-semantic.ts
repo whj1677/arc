@@ -5,7 +5,9 @@ import type { ArchitectureDocument, ArchitectureModule, ArchitectureRelation, Re
 import { buildModuleExclusionSignature, buildRelationExclusionSignature, canonicalEvidenceKey } from '../architecture-workspace';
 import type { AnalysisResult, Explanation, ProviderPathConfig, ProviderProfile, Run, Snapshot, SourceEvidence } from '../shared';
 import type { CodeIndex } from './code-index';
-import { probeProviders, runCodex } from './providers';
+import { probeProviders, redact, runCodex, type ActiveProcess } from './providers';
+import { parseDshReply } from './dsh';
+import { runDshWeb } from './dsh-web';
 import { validateReadingGuide } from './reading-guide-validation';
 import { validateFunctionWalkthroughs } from './function-walkthrough-validation';
 import { sha } from './snapshot';
@@ -23,6 +25,7 @@ export interface SemanticInput {
   doc: ArchitectureDocument;
   snapshot: Snapshot;
   index?: CodeIndex;
+  signal?: AbortSignal;
   onModelCall?: () => void;
 }
 export interface SemanticProposal {
@@ -267,30 +270,54 @@ function promptFor({unit,doc,index,snapshot}:SemanticInput) {
 }
 
 export function createCodexSemanticAnalyzer(store:Store, resources:string, runner:typeof runCodex=runCodex):IncrementalSemanticAnalyzer {
+  return createIncrementalSemanticAnalyzer(store, resources, runner);
+}
+
+export function createIncrementalSemanticAnalyzer(store: Store, resources: string,
+  codexRunner = runCodex, dshRunner = runDshWeb): IncrementalSemanticAnalyzer {
   return { countsModelCalls:true, async analyze(input) {
-    const {doc,snapshot,unit}=input;
-    let profile=store.maybe<ProviderProfile>('provider','codex');
+    const {doc,snapshot,unit,signal}=input;
+    signal?.throwIfAborted();
+    const engine = store.maybe('settings','default_engine') === 'dsh' ? 'dsh' : 'codex';
+    const product = engine === 'dsh' ? 'DSH Web' : 'Codex';
+    let profile=store.maybe<ProviderProfile>('provider',engine);
     const age=profile ? Date.now()-Date.parse(profile.checked_at) : NaN;
-    if (!Number.isFinite(age) || age<0 || age>300_000) {
+    if (!Number.isFinite(age) || age<0 || age>300_000 || engine === 'dsh' && profile?.transport !== 'dsh web') {
       const config=store.maybe<ProviderPathConfig>('settings','providers') ?? {};
-      [profile]=await probeProviders(config,'codex');
-      store.put('provider','codex',profile);
+      [profile]=await probeProviders(config,engine);
+      signal?.throwIfAborted();
+      store.put('provider',engine,profile);
     }
-    if(profile?.status!=='available')throw Error(profile?.reason || '本机 Codex 不可用');
+    if(profile?.status!=='available')throw Error(profile?.reason || '本机 '+product+' 不可用');
     const runId=id('architecture'), directory=path.join(store.directory,'runs',runId);
     const binding={project_id:doc.project_id,feature_id:unit.id,scenario_id:unit.explanation?.scenario_id ?? doc.id,
       question_revision_id:unit.explanation?.result.binding.question_revision_id ?? String(doc.version),
       source_snapshot_id:snapshot.source_snapshot_id,run_id:runId};
-    const run:Run={binding,provider_id:'codex',created_at:now(),status:'running',title:'架构增量分析',question:'分析单元语义变更',
+    const run:Run={binding,provider_id:engine,created_at:now(),status:'running',title:'架构增量分析',question:'分析单元语义变更',
       submission_key:runId,output_path:path.join(directory,'result.json')};
     const feature=unit.kind==='feature';
-    const result=await runner({run,snapshot,storage:store.directory,resources,profile,prompt:promptFor(input),
-      preferences:store.codexPreferences(),outputSchema:feature?featureOutput:moduleOutput,outputDirectory:directory,
-      sourcePaths:unit.paths,event:()=>{},started:()=>input.onModelCall?.()});
-    if(result.code!==0 || result.protocol_error)throw Error(result.protocol_error || result.stderr || 'Codex 退出码 '+result.code);
-    const payload=JSON.parse(result.raw);
+    let active: ActiveProcess | undefined;
+    const cancel = () => { void active?.cancel().catch(error => console.error(redact(String(error)))); };
+    const options = {run,snapshot,storage:store.directory,resources,profile,prompt:promptFor(input),
+      outputSchema:feature?featureOutput:moduleOutput,sourcePaths:unit.paths,event:()=>{},
+      shouldStart:()=>!signal?.aborted,started:(process:ActiveProcess)=>{
+        active=process;
+        if(signal?.aborted){cancel();return;}
+        signal?.addEventListener('abort',cancel,{once:true});
+        input.onModelCall?.();
+      }};
+    let result;
+    try {
+      result = engine === 'dsh' ? await dshRunner(options)
+        : await codexRunner({...options, preferences:store.codexPreferences(),outputDirectory:directory});
+    } finally {
+      signal?.removeEventListener('abort',cancel);
+    }
+    signal?.throwIfAborted();
+    if(result.code!==0 || result.protocol_error)throw Error(result.protocol_error || result.stderr || product+' 退出码 '+result.code);
+    const payload=engine === 'dsh' ? parseDshReply(result.raw) : JSON.parse(result.raw);
     const validate=feature?featureResponse:moduleResponse;
-    if(!validate(payload))throw Error('Codex 语义提案结构无效：'+ajv.errorsText(validate.errors));
+    if(!validate(payload))throw Error(product+' 语义提案结构无效：'+ajv.errorsText(validate.errors));
     const proposals=(payload as {proposals:SemanticProposal[]}).proposals;
     for(const p of proposals) {
       const patch=fields(p.proposed);

@@ -371,7 +371,8 @@ test('同名工程、重复主题独立身份；SQLite 重开恢复输入、修�
   const second=path.join(dir,'other','中文 工程');await fs.mkdir(second,{recursive:true});await fs.writeFile(path.join(second,'source.c'),'different');
   const p2=await service.openProject(second);assert.notEqual(p.project_id,p2.project_id);
   service.store.close();const reopened=new ArcService(path.join(dir,'data'),resource);
-  assert.equal(reopened.data().features.length,2);assert.equal(reopened.data().revisions.length,3);assert.equal(reopened.reading('test').left_width,260);reopened.store.close();
+  assert.equal(reopened.data().features.length,2);assert.equal(reopened.data().revisions.length,3);assert.equal(reopened.reading('test').left_width,260);
+  await reopened.shutdown();reopened.store.close();
 });
 test('旧问题运行结果原子保存到原修订，切场景和新问题不改变归属',async()=>{
   const {service,project}=await context();const p=await service.openProject(project),{scenario}=service.addFeature(p.project_id,'算术','解释 calculate');
@@ -410,8 +411,10 @@ test('取消后的迟到结果拒绝发布；重复/乱序事件不回退终态'
 test('重启后未结束运行保持未知，不能假完成或自动重发',async()=>{
   const {dir,service,project}=await context();const p=await service.openProject(project),{scenario}=service.addFeature(p.project_id,'算术');fakeRun(service,scenario,p);service.store.close();
   const reopened=new ArcService(path.join(dir,'data'),resource);assert.equal(reopened.data().runs[0].status,'unknown');assert.equal(reopened.active.size,0);
-  const unknown=reopened.data().runs[0];unknown.error='ACP remote connection failed: precise original diagnostic';reopened.store.put('run',unknown.binding.run_id,unknown);reopened.store.close();
-  const again=new ArcService(path.join(dir,'data'),resource);assert.equal(again.data().runs[0].error,unknown.error);assert.equal(again.active.size,0);again.store.close();
+  const unknown=reopened.data().runs[0];unknown.error='ACP remote connection failed: precise original diagnostic';reopened.store.put('run',unknown.binding.run_id,unknown);
+  await reopened.shutdown();reopened.store.close();
+  const again=new ArcService(path.join(dir,'data'),resource);assert.equal(again.data().runs[0].error,unknown.error);assert.equal(again.active.size,0);
+  await again.shutdown();again.store.close();
 });
 test('受限路径拒绝绝对路径、盘符、父目录和越界链接；默认排除凭据',async()=>{
   for(const value of ['../a','C:/a','/a','a\\b','a/../b','a//b','a/./b'])assert.throws(()=>relativePath(value));

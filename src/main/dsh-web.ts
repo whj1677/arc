@@ -138,6 +138,7 @@ type Options = {
   toolFree?: false;
   run: Pick<Run, 'title' | 'output_path' | 'execution_started_at' | 'reading_question_id' | 'overview_format'> & { binding: { source_snapshot_id: string } };
   discovery?: boolean;
+  sourcePaths?: readonly string[];
   snapshot: Snapshot;
   storage: string;
   resources: string;
@@ -173,7 +174,7 @@ export async function runDshWeb(options: Options): Promise<{ code: number; raw: 
   const timeoutMessage = options.toolFree ? 'DSH 优化提示词超过 60 秒，请重试。'
     : options.timeoutMs !== undefined ? 'DSH 只读分析已达到执行时限' : `DSH Web ${limits.label}已达到 ${limits.total} 分钟总时限`;
   const directory = path.dirname(run.output_path);
-  const cwd = options.toolFree ? directory : path.join(options.storage, 'snapshots', options.snapshot.source_snapshot_id);
+  const cwd = options.toolFree || options.sourcePaths ? directory : path.join(options.storage, 'snapshots', options.snapshot.source_snapshot_id);
   const home = path.join(directory, 'dsh-web-home');
   const patch = path.join(home, 'arc-web.patch.yml');
   const contextPath = path.join(directory, 'source-context.json');
@@ -182,8 +183,13 @@ export async function runDshWeb(options: Options): Promise<{ code: number; raw: 
   await fs.mkdir(home, { recursive: true });
   const plugins = options.toolFree ? [] : await sourcePlugins(options.resources, contextPath, options.discovery);
   const prompt = dshWebPrompt(options);
+  const scoped = !options.toolFree && options.sourcePaths && new Set(options.sourcePaths);
   await Promise.all([
-    !options.toolFree && fs.writeFile(contextPath, JSON.stringify({ storage: options.storage, snapshot: options.snapshot, resultSchema: options.submitResult ? options.outputSchema : undefined })),
+    !options.toolFree && fs.writeFile(contextPath, JSON.stringify({
+      storage: options.storage, scoped: scoped ? true : undefined,
+      snapshot: scoped ? { ...options.snapshot, files: options.snapshot.files.filter(file => scoped.has(file.path)), excluded: [] } : options.snapshot,
+      resultSchema: options.submitResult ? options.outputSchema : undefined,
+    })),
     fs.writeFile(path.join(directory, 'prompt.txt'), prompt),
     fs.writeFile(patch, dump([
       { id: 'agent-preset-registry', config: { default: preset } },

@@ -550,8 +550,10 @@ test('A12: a different checkout cannot consume reviews from main and returning r
   const item = main.document.review_items[0];
   assert.ok(item);
   git(root, 'switch', '-c', 'branch-b');
-  const b = await service.updateAffectedArchitecture(projectId, {moduleIds:[]});
+  await assert.rejects(service.updateAffectedArchitecture(projectId, {moduleIds:[]}), /尚无分析基线/);
+  const b = await service.checkArchitectureUpdates(projectId);
   assert.equal(b.document.branch_key, 'branch-b');
+  assert.equal(b.document.version, 0);
   assert.ok(!b.document.review_items.some(i => i.id === item.id));
   await assert.rejects(service.resolveArchitectureReview(projectId, {reviewId:item.id,decision:'accept'}));
   git(root, 'switch', 'main');
