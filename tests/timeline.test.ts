@@ -5,7 +5,7 @@ import {timelineModel} from '../src/ui/timeline-model';
 import {modernReading} from '../src/ui/presentation';
 import {defaults} from '../src/ui/workbench-primitives';
 import type {AnalysisResult,ReadingState} from '../src/shared';
-const actual=JSON.parse(fs.readFileSync('evidence/readability-20261021/walk-result.json','utf8')) as AnalysisResult;
+const actual=JSON.parse(fs.readFileSync('tests/fixtures/walk-result.json','utf8')) as AnalysisResult;
 test('real trade timeline follows only evidenced control links; rejection and uncertain returns stay branches',()=>{
  const before=JSON.stringify(actual),m=timelineModel(actual);assert.equal(m.ordered,true);assert.deepEqual(m.ids,['generate','confirm','complete','review']);assert.deepEqual(m.links.map(e=>e.edge_id),['generated-plan','confirmed-state','completed-record']);
  for(let i=0;i<m.links.length;i++){assert.equal(m.links[i].source_node_id,m.ids[i]);assert.equal(m.links[i].target_node_id,m.ids[i+1]);}
@@ -57,7 +57,7 @@ test('restoring a retired overview tab opens architecture while the feature cata
 
 
 test('explicit normal path cannot absorb a real error response with input/output transfers',()=>{
- const handoff=JSON.parse(fs.readFileSync('evidence/multi-project-20261021/codex-feature-corrected.json','utf8')).explanation.result as AnalysisResult;
+ const handoff=JSON.parse(fs.readFileSync('tests/fixtures/codex-feature-corrected.json','utf8')).explanation.result as AnalysisResult;
  const reviewed={...handoff,edges:handoff.edges.map(e=>({...e,flow_role:(['flow-submit-check','flow-check-assemble','flow-assemble-publish','flow-publish-download'].includes(e.edge_id)?'main':e.edge_id==='flow-check-download'?'alternative':'exception') as 'main'|'alternative'|'exception'}))};
  const m=timelineModel(reviewed);assert.equal(m.ordered,true);assert.deepEqual(m.ids,['submit','check','assemble','publish','download']);assert.equal(m.edgeCount,handoff.edges.length);assert.ok(reviewed.edges.find(e=>e.edge_id==='error-download-record')?.transfers?.length);
  assert.ok(!m.links.some(e=>e.flow_role!=='main'));

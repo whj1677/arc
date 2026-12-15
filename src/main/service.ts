@@ -3,7 +3,6 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { satisfies } from 'semver';
 import { loadCodexModelCatalog } from './codex-models';
 import type { GoalRefinement } from '../engineering';
 import type {
@@ -39,7 +38,7 @@ import { capture, freshness, readSource, sha } from './snapshot';
 import { pruneUnreferencedSnapshots } from './snapshot-gc';
 import { getCodeIndex } from './code-index';
 import { codeIndexSummary } from './code-index-query';
-import { locate, setDefaultExecutableOverrides } from './executables';
+import { isSupportedNodeVersion, locate, setDefaultExecutableOverrides } from './executables';
 import { makePrompt, probeProviders, redact, runCodex, runCodexPromptRefinement, stopTree, type ActiveProcess } from './providers';
 import { buildRefinementContext, goalRefinementSchema, parseGoalRefinement, refinementPrompt } from './prompt-refiner';
 import { normalizeTransport, schema, validateResult } from './validation';
@@ -85,9 +84,7 @@ const text = (value: unknown, max = 20000): string => {
   return value.trim();
 };
 
-export function isSupportedNodeVersion(version: string) {
-  return satisfies(version.trim(), '>=22.13.0');
-}
+export { isSupportedNodeVersion };
 
 export class ArcService {
   readonly store: Store;
@@ -781,22 +778,27 @@ export class ArcService {
     return Promise.all((['node', 'git'] as const).map(async (id): Promise<RuntimeToolStatus> => {
       const label = id === 'node' ? 'Node.js' : 'Git';
       let file = saved[`${id}_path`];
+      const bundled: RuntimeToolStatus | undefined = id === 'node' && !file && process.versions.electron
+        ? { id, label, status: 'available', path: process.execPath, version: `${process.version}（Arc 内置）` }
+        : undefined;
       try {
         file = await locate(id, file);
         const { stdout } = await exec(file, ['--version'], { windowsHide: true, timeout: 4000 });
         const version = stdout.trim();
         if (id === 'node' && !isSupportedNodeVersion(version)) {
+          if (bundled) return bundled;
           return {
             id,
             label,
             status: 'missing',
             path: file,
             version,
-            reason: '当前 Node.js 版本低于最低要求（≥ v22.13.0，内置 MCP 工具依赖 node:sqlite），请升级或指定 v22+ 的 node.exe。',
+            reason: '当前 Node.js 版本低于最低要求，请升级或指定 v22.13.0 及以上版本。',
           };
         }
         return { id, label, status: 'available', path: file, version };
       } catch (error) {
+        if (bundled && (error as NodeJS.ErrnoException).code === 'ENOENT') return bundled;
         return { id, label, status: 'missing', path: file, reason: redact((error as Error).message) };
       }
     }));

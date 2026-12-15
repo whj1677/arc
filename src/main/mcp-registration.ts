@@ -5,12 +5,26 @@ import {randomUUID} from 'node:crypto';
 const samePath=(a:string,b:string)=>path.resolve(a).toLowerCase()===path.resolve(b).toLowerCase();
 export function ownedArcRegistration(existing:any,resources:string){
   const transport=existing?.transport,args=transport?.args;
-  if(transport?.type!=='stdio'||!/^node(?:\.exe)?$/i.test(path.basename(transport.command||''))||!Array.isArray(args)||args.length!==2||args.some(x=>typeof x!=='string'||!path.isAbsolute(x))||Object.keys(transport.env||{}).length||transport.env_vars?.length)return false;
-  const packaged=path.basename(resources)==='app'&&path.basename(path.dirname(resources))==='resources';
-  const root=packaged?path.resolve(resources,'../../../..'):path.resolve(resources);
-  const relative=path.relative(root,args[0]).split(path.sep);
-  const script=samePath(args[0],path.join(root,'dist/arc-mcp.cjs'))||(relative.length===6&&relative[0]==='release'&&relative[2]==='resources'&&relative[3]==='app'&&relative[4]==='dist'&&relative[5]==='arc-mcp.cjs');
-  return script&&path.basename(args[1])==='connection.json'&&path.basename(path.dirname(args[1]))==='mcp';
+  if(transport?.type!=='stdio'||typeof transport.command!=='string'||transport.env_vars?.length||
+    !Array.isArray(args)||args.length!==2||args.some(x=>typeof x!=='string'||!path.isAbsolute(x))||
+    !/[\\/]mcp[\\/]connection\.json$/i.test(args[1]))return false;
+
+  const res=path.resolve(resources),script=path.resolve(args[0]);
+  const devRoot=!/[\\/]resources[\\/]app$/i.test(res)?res:
+    path.basename(path.resolve(res,'../../..')).toLowerCase()==='release'?path.resolve(res,'../../../..'):undefined;
+  if(!samePath(script,path.join(res,'dist/arc-mcp.cjs'))){
+    if(!devRoot)return false;
+    const relative=path.relative(devRoot,script).split(path.sep).join('/');
+    if(!/^(?:release\/[^/]+\/resources\/app\/)?dist\/arc-mcp\.cjs$/i.test(relative))return false;
+  }
+
+  const {command,env}=transport,binary=path.basename(command),keys=Object.keys(env??{});
+  if(/^node(?:\.exe)?$/i.test(binary))return keys.length===0;
+  if(!/^(?:arc|electron)(?:\.exe)?$/i.test(binary)||!path.isAbsolute(command)||
+    keys.length!==1||env.ELECTRON_RUN_AS_NODE!=='1')return false;
+  return samePath(command,process.execPath)||
+    (/[\\/]resources[\\/]app[\\/]dist[\\/]arc-mcp\.cjs$/i.test(script)&&samePath(path.dirname(command),path.resolve(script,'../../../..')))||
+    (!!devRoot&&samePath(path.dirname(command),path.join(devRoot,'node_modules/electron/dist')));
 }
 
 export async function writeConnection(file:string,connection:unknown){

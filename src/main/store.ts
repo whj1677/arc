@@ -1,13 +1,13 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { now } from './ids';
 import type { CodexPreferences, Explanation, Project } from '../shared';
 import type { ContextEntry } from '../engineering';
 import { architectureDocId, type ArchitectureDocument, type ArchitectureVersionSummary } from '../architecture-workspace';
 
-export const id = (prefix: string) => `${prefix}-${randomUUID()}`;
-export const now = () => new Date().toISOString();
+export { id, now } from './ids';
+
 export class Store {
   readonly db: DatabaseSync;
   constructor(readonly directory: string) {

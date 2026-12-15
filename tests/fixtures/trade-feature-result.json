@@ -1,0 +1,208 @@
+{
+  "schema_version": "1.0",
+  "fictional": true,
+  "result_id": "result-trade-flow",
+  "binding": { "project_id": "project-trade-flow", "feature_id": "feature-trade-flow", "scenario_id": "scenario-trade-flow", "question_revision_id": "question-trade-flow", "source_snapshot_id": "snapshot-trade-flow", "run_id": "run-trade-flow" },
+  "provider": { "provider_id": "demo", "connection_id": "local-demo", "adapter_version": "1.0.0-fixture" },
+  "summary": { "text": "交易从请求准备走到记录复核；生成失败可回到检查。", "claim_ids": ["claim-prepare-check", "claim-check-generate", "claim-generate-confirm", "claim-confirm-complete", "claim-complete-review", "claim-retry"] },
+  "coverage": { "covered_scope": ["图中的虚构业务步骤及其关系。"], "unresolved_scope": [] },
+  "nodes": [
+    {
+      "node_id": "n0",
+      "kind": "stage",
+      "label": "准备请求",
+      "description": "整理待处理的交易请求。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    },
+    {
+      "node_id": "n1",
+      "kind": "decision",
+      "label": "检查条件",
+      "description": "核对交易请求能否生成计划。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    },
+    {
+      "node_id": "n2",
+      "kind": "stage",
+      "label": "生成计划",
+      "description": "根据通过检查的请求生成交易计划。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    },
+    {
+      "node_id": "n3",
+      "kind": "stage",
+      "label": "确认计划",
+      "description": "确认生成的交易计划。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    },
+    {
+      "node_id": "n4",
+      "kind": "stage",
+      "label": "登记完成",
+      "description": "登记已确认交易的完成状态。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    },
+    {
+      "node_id": "n5",
+      "kind": "stage",
+      "label": "复核记录",
+      "description": "复核已登记的完成记录。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "prepare-check",
+      "kind": "control_flow",
+      "source_node_id": "n0",
+      "target_node_id": "n1",
+      "label": "开始检查",
+      "status": "source_supported",
+      "claim_ids": ["claim-prepare-check"],
+      "evidence_ids": ["ev-trade-flow"]
+    },
+    {
+      "edge_id": "check-generate",
+      "kind": "control_flow",
+      "source_node_id": "n1",
+      "target_node_id": "n2",
+      "label": "条件通过",
+      "status": "source_supported",
+      "claim_ids": ["claim-check-generate"],
+      "evidence_ids": ["ev-trade-flow"]
+    },
+    {
+      "edge_id": "generate-confirm",
+      "kind": "control_flow",
+      "source_node_id": "n2",
+      "target_node_id": "n3",
+      "label": "计划已生成",
+      "status": "source_supported",
+      "claim_ids": ["claim-generate-confirm"],
+      "evidence_ids": ["ev-trade-flow"]
+    },
+    {
+      "edge_id": "confirm-complete",
+      "kind": "control_flow",
+      "source_node_id": "n3",
+      "target_node_id": "n4",
+      "label": "确认通过",
+      "status": "source_supported",
+      "claim_ids": ["claim-confirm-complete"],
+      "evidence_ids": ["ev-trade-flow"]
+    },
+    {
+      "edge_id": "complete-review",
+      "kind": "control_flow",
+      "source_node_id": "n4",
+      "target_node_id": "n5",
+      "label": "记录就绪",
+      "status": "source_supported",
+      "claim_ids": ["claim-complete-review"],
+      "evidence_ids": ["ev-trade-flow"]
+    },
+    {
+      "edge_id": "retry",
+      "kind": "control_flow",
+      "source_node_id": "n2",
+      "target_node_id": "n1",
+      "label": "重试检查",
+      "status": "source_supported",
+      "claim_ids": ["claim-retry"],
+      "evidence_ids": ["ev-trade-flow"]
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "claim-prepare-check",
+      "statement": "请求准备完毕后进入条件检查。",
+      "status": "source_supported",
+      "rationale": "虚构流程定义中的显式关系。",
+      "limitations": [],
+      "evidence_ids": ["ev-trade-flow"],
+      "targets": { "node_ids": ["n0", "n1"], "edge_ids": ["prepare-check"], "io_ids": [] }
+    },
+    {
+      "claim_id": "claim-check-generate",
+      "statement": "条件通过时生成交易计划。",
+      "status": "source_supported",
+      "rationale": "虚构流程定义中的显式关系。",
+      "limitations": [],
+      "evidence_ids": ["ev-trade-flow"],
+      "targets": { "node_ids": ["n1", "n2"], "edge_ids": ["check-generate"], "io_ids": [] }
+    },
+    {
+      "claim_id": "claim-generate-confirm",
+      "statement": "已生成的计划进入确认步骤。",
+      "status": "source_supported",
+      "rationale": "虚构流程定义中的显式关系。",
+      "limitations": [],
+      "evidence_ids": ["ev-trade-flow"],
+      "targets": { "node_ids": ["n2", "n3"], "edge_ids": ["generate-confirm"], "io_ids": [] }
+    },
+    {
+      "claim_id": "claim-confirm-complete",
+      "statement": "交易确认后登记完成。",
+      "status": "source_supported",
+      "rationale": "虚构流程定义中的显式关系。",
+      "limitations": [],
+      "evidence_ids": ["ev-trade-flow"],
+      "targets": { "node_ids": ["n3", "n4"], "edge_ids": ["confirm-complete"], "io_ids": [] }
+    },
+    {
+      "claim_id": "claim-complete-review",
+      "statement": "登记完成后复核记录。",
+      "status": "source_supported",
+      "rationale": "虚构流程定义中的显式关系。",
+      "limitations": [],
+      "evidence_ids": ["ev-trade-flow"],
+      "targets": { "node_ids": ["n4", "n5"], "edge_ids": ["complete-review"], "io_ids": [] }
+    },
+    {
+      "claim_id": "claim-retry",
+      "statement": "计划生成失败时返回条件检查。",
+      "status": "source_supported",
+      "rationale": "虚构流程定义中的显式关系。",
+      "limitations": [],
+      "evidence_ids": ["ev-trade-flow"],
+      "targets": { "node_ids": ["n2", "n1"], "edge_ids": ["retry"], "io_ids": [] }
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "ev-trade-flow",
+      "source_snapshot_id": "snapshot-trade-flow",
+      "path": "trade-flow.txt",
+      "line_start": 1,
+      "line_end": 6,
+      "content_sha256": "8251784ef640a16cc4ce8135ea222a4703c46bac8b53b73bbcabf81c442c48ea",
+      "role": "context",
+      "note": "用于图与时间线测试的虚构流程锚点。"
+    }
+  ],
+  "gaps": []
+}

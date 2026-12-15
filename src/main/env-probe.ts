@@ -5,7 +5,8 @@ import path from 'node:path';
 import {promisify} from 'node:util';
 import {getDefaultExecutableOverride,windowsGitDirs} from './executables';
 import {inside,safeFile} from './snapshot';
-import {now,type Store} from './store';
+import {now} from './ids';
+import type {Store} from './store';
 
 export type ToolProbeStatus='available'|'missing'|'unverifiable'|'declared';
 export interface ToolProbe {id:string; label:string; status:ToolProbeStatus; version?:string; detail?:string; required_by?:string}

@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { StringDecoder } from 'node:string_decoder';
 import type { CodexPreferences, CodexReasoningEffortPreference, ProviderProfile, Run, Snapshot, Annotation } from '../shared';
 import { readingLimits } from '../shared';
-import { now } from './store';
+import { now } from './ids';
 import { schema, transportSchema } from './validation';
 import {indexDiscoveryInstructions,promptContext,type catalogFeatureClues} from './prompt-context';
 import type {ArchitectureDocument} from '../architecture-workspace';
@@ -18,7 +18,9 @@ import {featureGraphPrompt} from './feature-graph-result';
 import {overviewReviewSchema} from './overview-review';
 import {overviewResearchSchema} from './overview-research';
 import {probeDsh} from './dsh';
-import {locate} from './executables';
+import {locate,locateNodeRuntime,type NodeRuntime} from './executables';
+import {redact} from './redact';
+export {redact};
 export {locate} from './executables';
 
 export type OverviewPhase='overview_review'|'overview_research'|'overview_recheck';
@@ -77,11 +79,6 @@ export function codexFeatureFlags(version:string,frozenSource=true):string[] {
   if(modern||!frozenSource)flags.push('-c','features.skip_host_skill_discovery=true');
   return flags;
 }
-
-export const redact = (text:string) =>
-  text
-    .replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|wbjt_[A-Za-z0-9._-]+|Bearer\s+[A-Za-z0-9._-]+)/gi,'[REDACTED]')
-    .replace(/("(?:api[_-]?key|access_token|refresh_token|client_secret|authorization)"\s*:\s*")[^"]+/gi,'$1[REDACTED]');
 
 export async function probeProviders(config:Record<string,string>={},only?:'codex'|'dsh'):Promise<ProviderProfile[]> {
   if(only==='codex')return [await probeCodex(config.codex_path)];
@@ -367,25 +364,24 @@ export async function runCodex(options:{
 
   let runtimeVersion:string;
   let mcpDisableArgs:string[];
-  let nodePath:string;
+  let nodeRuntime:NodeRuntime;
   if(cacheFresh){
     runtimeVersion=cached.runtimeVersion;
     mcpDisableArgs=cached.mcpDisableArgs;
-    nodePath=await locate('node');
+    nodeRuntime=await locateNodeRuntime();
   }else{
     const versionPromise=exec(profile.path!,['--version'],{env,windowsHide:true,timeout:8000});
-    const nodePromise=locate('node');
-    const [versionOut,resolvedNode]=await Promise.all([versionPromise,nodePromise]);
+    const [versionOut,resolvedNode]=await Promise.all([versionPromise,locateNodeRuntime()]);
     runtimeVersion=versionOut.stdout.trim();
     if(!isSupportedCodexVersion(runtimeVersion)||runtimeVersion!==profile.version){
       throw new Error(`Codex 程序版本已变化（当前 ${runtimeVersion}，上次检测 ${profile.version||'未知'}）；请重新检测执行通道后重试，尚未派发分析。`);
     }
-    nodePath=resolvedNode;
+    nodeRuntime=resolvedNode;
     const [inventoryOut]=await Promise.all([
       exec(profile.path!,['mcp','list','--json'],{cwd:workspace!,env,windowsHide:true,timeout:10000,maxBuffer:2*1024*1024}),
       fs.mkdir(runDir!,{recursive:true}),
     ]);
-    mcpDisableArgs=buildMcpDisableArgs(JSON.parse(inventoryOut.stdout),nodePath,options.overviewSynthesis?undefined:'arc_frozen_source');
+    mcpDisableArgs=buildMcpDisableArgs(JSON.parse(inventoryOut.stdout),nodeRuntime.command,options.overviewSynthesis?undefined:'arc_frozen_source');
     if(preflightKey&&!options.overviewSynthesis){
       runPreflightCache.set(preflightKey,{at:Date.now(),runtimeVersion,mcpDisableArgs});
       if(runPreflightCache.size>64)runPreflightCache.delete(runPreflightCache.keys().next().value!);
@@ -415,7 +411,8 @@ export async function runCodex(options:{
     ...readOnlyToolFlags,
     ...(options.sourcePaths?['-c','project_doc_max_bytes=0','-c','features.in_app_browser=false']:[]),
     ...(options.overviewSynthesis?['-c','features.in_app_browser=false','-c','project_doc_max_bytes=0']:[
-      '-c',`mcp_servers.arc_frozen_source.command=${JSON.stringify(nodePath)}`,
+      '-c',`mcp_servers.arc_frozen_source.command=${JSON.stringify(nodeRuntime.command)}`,
+      ...(nodeRuntime.env?.ELECTRON_RUN_AS_NODE?['-c','mcp_servers.arc_frozen_source.env={ELECTRON_RUN_AS_NODE="1"}']:[]),
       '-c',`mcp_servers.arc_frozen_source.args=${JSON.stringify(contextArgs)}`,
       '-c','mcp_servers.arc_frozen_source.enabled=true',
     ]),

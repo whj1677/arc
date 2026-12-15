@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
+import {satisfies} from 'semver';
 
 const exec = promisify(execFile);
 const resolved = new Map<string,string>();
@@ -22,6 +23,26 @@ export function setDefaultExecutableOverrides(overrides:Partial<Record<'node'|'g
 
 export function getDefaultExecutableOverride(name:'node'|'git') {
   return defaultOverrides.get(name);
+}
+
+export type NodeRuntime = { command:string; env?:Record<string,string>; bundled:boolean };
+
+export function isSupportedNodeVersion(version:string) {
+  return satisfies(version.trim(),'>=22.13.0');
+}
+
+export async function locateNodeRuntime():Promise<NodeRuntime> {
+  if(getDefaultExecutableOverride('node')||!process.versions.electron)
+    return {command:await locate('node'),bundled:false};
+
+  try {
+    const command=await locate('node');
+    const {stdout}=await exec(command,['-v'],{windowsHide:true,timeout:4000});
+    if(isSupportedNodeVersion(stdout))return {command,bundled:false};
+  } catch(error) {
+    if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;
+  }
+  return {command:process.execPath,env:{ELECTRON_RUN_AS_NODE:'1'},bundled:true};
 }
 
 function under(base:string|undefined,...parts:string[]) {
@@ -186,8 +207,10 @@ export async function locate(name:string, configured?:string) {
     } catch {}
   }
   if(windows) {
+    const directories=uniquePaths((process.env.PATH??'').split(path.delimiter)
+      .map(dir=>dir.trim().replace(/^"(.*)"$/,'$1')).filter(dir=>path.isAbsolute(dir)));
     if(name==='code'||name==='trae') {
-      for(const directory of (process.env.PATH??'').split(path.delimiter).map(dir=>dir.replace(/^"|"$/g,'')).filter(dir=>path.isAbsolute(dir))) {
+      for(const directory of directories) {
         for(const [command,editor] of editorExecutables[name]) {
           const executable=path.join(directory,`${editor}.exe`);
           if(await isFile(executable))return executable;
@@ -200,23 +223,18 @@ export async function locate(name:string, configured?:string) {
       for(const candidate of windowsFallbacks(name))if(await isFile(candidate))return candidate;
       throw Object.assign(new Error(`未找到 ${name==='code'?'VS Code':'Trae'} 可执行文件。`),{code:'ENOENT'});
     }
-    try {
-      const {stdout}=await exec('where.exe',[name],{windowsHide:true,timeout:5000});
-      const candidates=stdout.trim().split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
-      // On Windows, spawn/execFile without shell only executes native .exe binaries (never extensionless sh or .cmd).
-      for(const candidate of candidates) {
-        if(!/\.exe$/i.test(candidate)||!await isFile(candidate))continue;
-        return found(candidate);
-      }
-      if(windowsCodex) {
-        for(const npmDir of new Set(candidates.filter(file=>path.isAbsolute(file)).map(file=>path.dirname(file)))) {
-          for(const nativeExe of npmNativeCodexCandidates(npmDir)) {
-            if(await isFile(nativeExe))return found(nativeExe);
-          }
+    const binary=/\.exe$/i.test(name)?name:`${name}.exe`;
+    for(const directory of directories) {
+      const candidate=path.join(directory,binary);
+      if(await isFile(candidate))return found(candidate);
+    }
+    if(windowsCodex) {
+      for(const directory of directories) {
+        if(!await isFile(path.join(directory,'codex.cmd'))&&!await isFile(path.join(directory,'codex')))continue;
+        for(const nativeExe of npmNativeCodexCandidates(directory)) {
+          if(await isFile(nativeExe))return found(nativeExe);
         }
       }
-    } catch {
-      // Avoid surfacing raw GBK-encoded Windows where.exe stderr as UTF-8 mojibake.
     }
     for(const candidate of windowsFallbacks(name))if(await isFile(candidate))return found(candidate);
     if(windowsCodex)for(const candidate of await windowsEditorCodexCandidates()) {

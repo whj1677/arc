@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { CompletionBinding, WorkspaceAsset } from '../engineering';
 import type { Snapshot, SourceFile } from '../shared';
-import { id, now } from './store';
+import { id, now } from './ids';
 import { locate } from './executables';
 const exec = promisify(execFile);
 export const sha = (bytes: Uint8Array | string) => createHash('sha256').update(bytes).digest('hex');

@@ -1,0 +1,250 @@
+{
+  "explanation": {
+    "result": {
+      "schema_version": "1.0",
+      "fictional": true,
+      "result_id": "result-export-flow",
+      "binding": { "project_id": "project-export-flow", "feature_id": "feature-export-flow", "scenario_id": "scenario-export-flow", "question_revision_id": "question-export-flow", "source_snapshot_id": "snapshot-export-flow", "run_id": "run-export-flow" },
+      "provider": { "provider_id": "demo", "connection_id": "local-demo", "adapter_version": "1.0.0-fixture" },
+      "summary": { "text": "导出请求通过检查后组装并发布文件，再进入下载；下载失败时登记错误。", "claim_ids": ["claim-flow-submit-check", "claim-flow-check-assemble", "claim-flow-assemble-publish", "claim-flow-publish-download", "claim-flow-check-download", "claim-error-download-record"] },
+      "coverage": { "covered_scope": ["图中的虚构业务步骤及其关系。"], "unresolved_scope": [] },
+      "nodes": [
+        {
+          "node_id": "submit",
+          "kind": "stage",
+          "label": "提交请求",
+          "description": "提交文件导出请求。",
+          "inputs": [],
+          "outputs": [],
+          "claim_ids": [],
+          "evidence_ids": [],
+          "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+        },
+        {
+          "node_id": "check",
+          "kind": "decision",
+          "label": "检查请求",
+          "description": "检查请求并确认是否已有导出文件。",
+          "inputs": [],
+          "outputs": [],
+          "claim_ids": [],
+          "evidence_ids": [],
+          "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+        },
+        {
+          "node_id": "assemble",
+          "kind": "stage",
+          "label": "组装文件",
+          "description": "按请求生成导出文件。",
+          "inputs": [],
+          "outputs": [],
+          "claim_ids": [],
+          "evidence_ids": [],
+          "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+        },
+        {
+          "node_id": "publish",
+          "kind": "stage",
+          "label": "发布文件",
+          "description": "将导出文件发布到下载位置。",
+          "inputs": [],
+          "outputs": [],
+          "claim_ids": [],
+          "evidence_ids": [],
+          "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+        },
+        {
+          "node_id": "download",
+          "kind": "stage",
+          "label": "下载文件",
+          "description": "交付已发布文件；失败时产生错误响应。",
+          "inputs": [],
+          "outputs": [
+            {
+              "io_id": "error-download-record-out",
+              "name": "错误响应",
+              "availability": "specified",
+              "data_type": "record",
+              "value_or_shape": "错误响应",
+              "description": "传递错误响应。",
+              "claim_ids": ["claim-error-download-record"],
+              "evidence_ids": ["ev-export-flow"]
+            }
+          ],
+          "claim_ids": [],
+          "evidence_ids": [],
+          "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+        },
+        {
+          "node_id": "record",
+          "kind": "stage",
+          "label": "记录错误",
+          "description": "登记下载失败的响应。",
+          "inputs": [
+            {
+              "io_id": "error-download-record-in",
+              "name": "错误响应",
+              "availability": "specified",
+              "data_type": "record",
+              "value_or_shape": "错误响应",
+              "description": "传递错误响应。",
+              "claim_ids": ["claim-error-download-record"],
+              "evidence_ids": ["ev-export-flow"]
+            }
+          ],
+          "outputs": [],
+          "claim_ids": [],
+          "evidence_ids": [],
+          "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+        }
+      ],
+      "edges": [
+        {
+          "edge_id": "flow-submit-check",
+          "kind": "control_flow",
+          "source_node_id": "submit",
+          "target_node_id": "check",
+          "label": "请求已提交",
+          "status": "source_supported",
+          "claim_ids": ["claim-flow-submit-check"],
+          "evidence_ids": ["ev-export-flow"],
+          "flow_role": "main"
+        },
+        {
+          "edge_id": "flow-check-assemble",
+          "kind": "control_flow",
+          "source_node_id": "check",
+          "target_node_id": "assemble",
+          "label": "需要生成",
+          "status": "source_supported",
+          "claim_ids": ["claim-flow-check-assemble"],
+          "evidence_ids": ["ev-export-flow"],
+          "flow_role": "main"
+        },
+        {
+          "edge_id": "flow-assemble-publish",
+          "kind": "control_flow",
+          "source_node_id": "assemble",
+          "target_node_id": "publish",
+          "label": "文件已组装",
+          "status": "source_supported",
+          "claim_ids": ["claim-flow-assemble-publish"],
+          "evidence_ids": ["ev-export-flow"],
+          "flow_role": "main"
+        },
+        {
+          "edge_id": "flow-publish-download",
+          "kind": "control_flow",
+          "source_node_id": "publish",
+          "target_node_id": "download",
+          "label": "文件已发布",
+          "status": "source_supported",
+          "claim_ids": ["claim-flow-publish-download"],
+          "evidence_ids": ["ev-export-flow"],
+          "flow_role": "main"
+        },
+        {
+          "edge_id": "flow-check-download",
+          "kind": "control_flow",
+          "source_node_id": "check",
+          "target_node_id": "download",
+          "label": "复用已有文件",
+          "status": "source_supported",
+          "claim_ids": ["claim-flow-check-download"],
+          "evidence_ids": ["ev-export-flow"],
+          "flow_role": "alternative"
+        },
+        {
+          "edge_id": "error-download-record",
+          "kind": "control_flow",
+          "source_node_id": "download",
+          "target_node_id": "record",
+          "label": "下载失败",
+          "status": "source_supported",
+          "claim_ids": ["claim-error-download-record"],
+          "evidence_ids": ["ev-export-flow"],
+          "flow_role": "exception",
+          "transfers": [
+            {
+              "label": "错误响应",
+              "source_output_id": "error-download-record-out",
+              "target_input_id": "error-download-record-in",
+              "status": "source_supported",
+              "claim_ids": ["claim-error-download-record"],
+              "evidence_ids": ["ev-export-flow"]
+            }
+          ]
+        }
+      ],
+      "claims": [
+        {
+          "claim_id": "claim-flow-submit-check",
+          "statement": "已提交的导出请求进入检查。",
+          "status": "source_supported",
+          "rationale": "虚构流程定义中的显式关系。",
+          "limitations": [],
+          "evidence_ids": ["ev-export-flow"],
+          "targets": { "node_ids": ["submit", "check"], "edge_ids": ["flow-submit-check"], "io_ids": [] }
+        },
+        {
+          "claim_id": "claim-flow-check-assemble",
+          "statement": "没有可用文件时组装新文件。",
+          "status": "source_supported",
+          "rationale": "虚构流程定义中的显式关系。",
+          "limitations": [],
+          "evidence_ids": ["ev-export-flow"],
+          "targets": { "node_ids": ["check", "assemble"], "edge_ids": ["flow-check-assemble"], "io_ids": [] }
+        },
+        {
+          "claim_id": "claim-flow-assemble-publish",
+          "statement": "文件组装完成后发布。",
+          "status": "source_supported",
+          "rationale": "虚构流程定义中的显式关系。",
+          "limitations": [],
+          "evidence_ids": ["ev-export-flow"],
+          "targets": { "node_ids": ["assemble", "publish"], "edge_ids": ["flow-assemble-publish"], "io_ids": [] }
+        },
+        {
+          "claim_id": "claim-flow-publish-download",
+          "statement": "文件发布后可以下载。",
+          "status": "source_supported",
+          "rationale": "虚构流程定义中的显式关系。",
+          "limitations": [],
+          "evidence_ids": ["ev-export-flow"],
+          "targets": { "node_ids": ["publish", "download"], "edge_ids": ["flow-publish-download"], "io_ids": [] }
+        },
+        {
+          "claim_id": "claim-flow-check-download",
+          "statement": "已有可用文件时从检查直接进入下载。",
+          "status": "source_supported",
+          "rationale": "虚构流程定义中的显式关系。",
+          "limitations": [],
+          "evidence_ids": ["ev-export-flow"],
+          "targets": { "node_ids": ["check", "download"], "edge_ids": ["flow-check-download"], "io_ids": [] }
+        },
+        {
+          "claim_id": "claim-error-download-record",
+          "statement": "下载失败时将错误响应交给记录步骤。",
+          "status": "source_supported",
+          "rationale": "虚构流程定义中的显式关系。",
+          "limitations": [],
+          "evidence_ids": ["ev-export-flow"],
+          "targets": { "node_ids": ["download", "record"], "edge_ids": ["error-download-record"], "io_ids": ["error-download-record-out", "error-download-record-in"] }
+        }
+      ],
+      "evidence": [
+        {
+          "evidence_id": "ev-export-flow",
+          "source_snapshot_id": "snapshot-export-flow",
+          "path": "export-flow.txt",
+          "line_start": 1,
+          "line_end": 6,
+          "content_sha256": "25f2c4c05192c7dd9b906891cf7d5b30171cf5d7fcef3f64873ae7b6be318996",
+          "role": "context",
+          "note": "用于图与时间线测试的虚构流程锚点。"
+        }
+      ],
+      "gaps": []
+    }
+  }
+}

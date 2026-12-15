@@ -1,12 +1,14 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { Range } from 'semver';
 import { locate } from '../src/main/providers';
 import { locateVerificationShell } from '../src/main/development-runner';
 import { isSupportedDshVersion,resolveDsh } from '../src/main/dsh';
-import { getDefaultExecutableOverride,setDefaultExecutableOverrides,windowsGitDirs } from '../src/main/executables';
+import { getDefaultExecutableOverride,locateNodeRuntime,setDefaultExecutableOverrides,windowsGitDirs } from '../src/main/executables';
 import { ProjectEnvironmentService } from '../src/main/env-probe';
 import { ArcService,isSupportedNodeVersion } from '../src/main/service';
 import { workspaceGitDirectory } from '../src/main/snapshot';
@@ -237,6 +239,14 @@ test('ArcService immediately uses saved Node for DSH and reports runtime version
   }
 });
 
+test('Windows finds pwsh.exe on a quoted Chinese PATH and skips relative directories',{skip:process.platform!=='win32'},async t=>{
+  const root=await isolatedInstall(t);
+  const relative=await installFile(root,'relative/pwsh.exe');
+  const file=await installFile(root,'项目 工具/pwsh.exe');
+  process.env.PATH=`${path.relative('.',path.dirname(relative))};  "${path.dirname(file)}"  `;
+  assert.equal(await locate('pwsh.exe'),file);
+});
+
 test('verification prefers PowerShell 7 and falls back to Windows PowerShell',{skip:process.platform!=='win32'},async t=>{
   const system32=path.join(process.env.SystemRoot!,'System32');
   const root=await isolatedInstall(t);
@@ -257,7 +267,50 @@ test('DSH accepts semantic versions at or above the Web minimum',()=>{
     assert.equal(isSupportedDshVersion(version),false,version);
 });
 
-test('Node runtime check requires at least v22.13.0 for node:sqlite MCP support',()=>{
+test('MCP bundles do not load node:sqlite',async t=>{
+  for(const file of ['dist/context-server.cjs','dist/arc-mcp.cjs']){
+    await t.test(file,{skip:!existsSync(file)},async()=>{
+      assert.equal((await fs.readFile(file,'utf8')).includes('node:sqlite'),false);
+    });
+  }
+});
+
+test('Electron uses bundled Node when system Node is missing or too old, but honors explicit paths',async t=>{
+  const systemRoot=process.env.SystemRoot;
+  const root=await isolatedInstall(t);
+  if(systemRoot!==undefined)process.env.SystemRoot=systemRoot;
+  Object.defineProperty(process.versions,'electron',{value:'44.0.0',configurable:true});
+  t.after(()=>{Reflect.deleteProperty(process.versions,'electron');});
+  const service=new ArcService(path.join(root,'storage'),path.resolve('.'));
+  const bundled={command:process.execPath,env:{ELECTRON_RUN_AS_NODE:'1'},bundled:true};
+  const bundledStatus={id:'node',label:'Node.js',status:'available',path:process.execPath,version:`${process.version}（Arc 内置）`};
+  const nodeStatus=async()=>(await service.probeRuntimeTools()).find(tool=>tool.id==='node');
+  try {
+    const missing=process.platform==='win32'?undefined:t.mock.method(fs,'access',async()=>{throw Object.assign(Error('missing'),{code:'ENOENT'});});
+    assert.deepEqual(await locateNodeRuntime(),bundled);
+    assert.deepEqual(await nodeStatus(),bundledStatus);
+    missing?.mock.restore();
+
+    process.env.PATH=path.dirname(process.execPath);
+    assert.deepEqual(await locateNodeRuntime(),{command:process.execPath,bundled:false});
+    const testVersion=Range.prototype.test;
+    t.mock.method(Range.prototype,'test',function(this:Range){return testVersion.call(this,'v20.18.0');});
+    assert.deepEqual(await locateNodeRuntime(),bundled);
+    assert.deepEqual(await nodeStatus(),bundledStatus);
+
+    const invalid=path.join(root,'missing-node.exe');
+    await service.probe({node_path:invalid,dsh_path:path.join(root,'missing-dsh.cmd')},'dsh');
+    await assert.rejects(locateNodeRuntime(),/指定的程序路径不存在或无法访问/);
+    const status=await nodeStatus();
+    assert.equal(status?.status,'missing');
+    assert.equal(status?.path,invalid);
+  } finally {
+    await service.shutdown();
+    service.store.close();
+  }
+});
+
+test('Node runtime check requires at least v22.13.0',()=>{
   for(const version of ['v22.13.0','v22.19.0','v24.0.0','22.13.0'])
     assert.equal(isSupportedNodeVersion(version),true,version);
   for(const version of ['v20.18.0','v22.12.9','v18.20.0','not a version',''])

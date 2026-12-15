@@ -1,5 +1,5 @@
 import path from 'node:path';
-import {bridgeTools} from './mcp-bridge';
+import {bridgeTools} from './mcp-tools';
 import {callArcWithOutbox} from './development-outbox';
 let client:unknown={};
 async function dispatch(message:any){

@@ -179,7 +179,7 @@
 .composer-body textarea {
   display: block;
   width: 100%;
-  min-height: clamp(11rem, 26vh, 22rem);
+  min-height: clamp(8rem, 20vh, 18rem);
   max-height: 52vh;
   field-sizing: content;
   resize: vertical;

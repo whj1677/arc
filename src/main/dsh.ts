@@ -6,17 +6,27 @@ import { promisify } from 'node:util';
 import { load } from 'js-yaml';
 import { satisfies } from 'semver';
 import type { ProviderProfile } from '../shared';
-import { redact } from './providers';
-import { getDefaultExecutableOverride, locate, windowsNodeDirs, windowsPackageDirs } from './executables';
+import { redact } from './redact';
+import { getDefaultExecutableOverride, locate, locateNodeRuntime, windowsNodeDirs, windowsPackageDirs } from './executables';
 import { inside } from './snapshot';
-import { now } from './store';
+import { now } from './ids';
 
 const exec = promisify(execFile);
 export function isSupportedDshVersion(version:string) {
   return satisfies(version,'>=0.2.1-rc.2',{includePrerelease:true});
 }
 
-export async function resolveDsh(configured?: string) {
+type DshRuntime = { command: string; prefix: string[]; path: string; env?: Record<string, string> };
+
+export function dshChildEnvironment(runtime: DshRuntime) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === 'ELECTRON_RUN_AS_NODE') delete env[key];
+  }
+  return { ...env, ...runtime.env };
+}
+
+export async function resolveDsh(configured?: string): Promise<DshRuntime> {
   let file: string;
   if (configured) {
     if (!path.isAbsolute(configured)) throw Error('DSH 程序路径必须是绝对路径');
@@ -34,13 +44,24 @@ export async function resolveDsh(configured?: string) {
     file = await locate('dsh');
   }
 
+  async function runEntry(entry: string): Promise<DshRuntime> {
+    const { command, env } = await locateNodeRuntime();
+    return { command, prefix: [entry], path: file, ...(env ? { env } : {}) };
+  }
+
   if (/\.cmd$/i.test(file)) {
     const content = await fs.readFile(file, 'utf8');
     const explicit = content.match(/^\s*"([^"\r\n]+node\.exe)"\s+"([^"\r\n]+\.[cm]?js)"\s+%\*\s*$/im);
     if (explicit && path.isAbsolute(explicit[1]) && path.isAbsolute(explicit[2])) {
-      const command = getDefaultExecutableOverride('node') ? await locate('node') : explicit[1];
-      await Promise.all([fs.access(command), fs.access(explicit[2])]);
-      return { command, prefix: [explicit[2]], path: file };
+      await fs.access(explicit[2]);
+      if (getDefaultExecutableOverride('node')) return runEntry(explicit[2]);
+      try {
+        await fs.access(explicit[1]);
+        return { command: explicit[1], prefix: [explicit[2]], path: file };
+      } catch (error: any) {
+        if (error?.code === 'ENOENT' && process.versions.electron) return runEntry(explicit[2]);
+        throw error;
+      }
     }
     // Read the package entry from the shim without running the batch script.
     const relative = content.match(/"%(?:~dp0|dp0%)[\\/]?((?:[^"\r\n]+[\\/])?@deepseek-ai[\\/]dsh[\\/]lib[\\/]bin\.js)"\s+%\*/i)?.[1];
@@ -51,9 +72,9 @@ export async function resolveDsh(configured?: string) {
     const entry = await fs.realpath(candidate);
     if (!inside(directory, entry)) throw Error('DSH 启动入口超出启动器目录。');
     await fs.access(entry);
-    return { command: await locate('node'), prefix: [entry], path: file };
+    return runEntry(entry);
   }
-  if (/\.[cm]?js$/i.test(file)) return { command: await locate('node'), prefix: [file], path: file };
+  if (/\.[cm]?js$/i.test(file)) return runEntry(file);
   if (process.platform === 'win32' && !/\.exe$/i.test(file)) throw Error('Windows 需要 DSH 的 .cmd、.exe 或官方 JavaScript 入口');
   return { command: file, prefix: [], path: file };
 }
@@ -81,7 +102,7 @@ export async function probeDsh(configured?: string): Promise<ProviderProfile> {
   try {
     const runtime = await resolveDsh(configured);
     profile.path = runtime.path;
-    const { stdout } = await exec(runtime.command, [...runtime.prefix, '--version'], { windowsHide: true, timeout: 8000 });
+    const { stdout } = await exec(runtime.command, [...runtime.prefix, '--version'], { env: dshChildEnvironment(runtime), windowsHide: true, timeout: 8000 });
     profile.version = stdout.trim();
     if (!isSupportedDshVersion(profile.version)) throw Error(`DSH 需要可识别的版本号且版本 ≥ 0.2.1-rc.2，当前为 ${profile.version}。`);
   } catch (error) {

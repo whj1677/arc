@@ -6,7 +6,7 @@ import {focusRelations,canShowSequence,architectureOnlyDependencies} from '../sr
 import {edgeSelection} from '../src/ui/reading-target';
 import {wheelZoom,clampZoom} from '../src/ui/zoom';
 import {edgeExplanation} from '../src/ui/presentation';
-const real=JSON.parse(fs.readFileSync('evidence/trade-readable-20261020/feature-result.json','utf8')) as AnalysisResult;
+const real=JSON.parse(fs.readFileSync('tests/fixtures/trade-feature-result.json','utf8')) as AnalysisResult;
 
 test('aggregate business steps are not treated as self calls on one execution lane',()=>{
   assert.equal(canShowSequence(real.nodes),false);

@@ -40,8 +40,7 @@ test('actual frozen-source MCP rejects traversal, absolute paths, unknown method
     const unknown=await client.request('tools/call',{name:'shell',arguments:{command:'echo forbidden'}});
     assert.equal(unknown.isError,true);
     assert.equal(await fs.readFile(path.join(source,'a & $(echo owned).c'),'utf8'),'int harmless = 42;\n');
-    await fs.mkdir('evidence/remaining',{recursive:true});
-    await fs.writeFile('evidence/remaining/mcp-adversarial.json',JSON.stringify({at:new Date().toISOString(),actual_mcp_process:true,records,unknown_tool:unknown,source_unchanged:true},null,2));
+    await fs.writeFile(path.join(root,'mcp-adversarial.json'),JSON.stringify({at:new Date().toISOString(),actual_mcp_process:true,records,unknown_tool:unknown,source_unchanged:true},null,2));
   }finally{child.stdin.end();await new Promise(r=>child.once('close',r));}
 });
 test('frozen-source search locates literal matches in large files with stable evidence',async t=>{

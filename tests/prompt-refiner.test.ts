@@ -129,7 +129,10 @@ const suggestion = {
 
 async function checkIdleLayout(page:Page, width:number, height:number) {
   await page.setViewportSize({width,height});
-  const layout = await page.locator('.requirement-composer').evaluate(form => {
+  const form = page.locator('.requirement-composer');
+  await form.locator('.composer-settings-drawer .composer-exec-strip').waitFor({state:'hidden'});
+  const layout = await form.evaluate(form => {
+    const drawer = form.querySelector<HTMLDetailsElement>('.composer-settings-drawer')!;
     const row = form.querySelector('.composer-starters')!.getBoundingClientRect();
     const button = form.querySelector('.composer-refine-button')!.getBoundingClientRect();
     const lastStarter = form.querySelector('.composer-starters > button:last-of-type')!.getBoundingClientRect();
@@ -140,14 +143,14 @@ async function checkIdleLayout(page:Page, width:number, height:number) {
       }
     }
     return {
-      stripHeight:form.querySelector('.composer-exec-strip')!.getBoundingClientRect().height,
+      drawerOpen:drawer.open,
       overflow, pageOverflow:document.documentElement.scrollHeight - innerHeight,
       bottom:form.getBoundingClientRect().bottom, rightGap:row.right-button.right,
       rowOffset:button.top-lastStarter.top,
     };
   });
   assert.deepEqual(layout.overflow, [], JSON.stringify(layout));
-  assert.equal(layout.stripHeight,56, JSON.stringify({width,height,...layout}));
+  assert.equal(layout.drawerOpen,false, JSON.stringify({width,height,...layout}));
   assert.ok(layout.pageOverflow <= 1 && layout.bottom <= height, JSON.stringify(layout));
   assert.ok(Math.abs(layout.rightGap) <= 1 && Math.abs(layout.rowOffset) <= 2, JSON.stringify(layout));
 }
@@ -189,10 +192,15 @@ test('RequirementComposer settings and prompt refinement', async t => {
     await page.getByRole('navigation',{name:'主要导航'}).getByRole('button',{name:'需求与开发'}).click();
     const form = page.locator('.requirement-composer');
     const input = form.getByRole('textbox',{name:'开发任务'});
-    const refine = form.getByRole('button',{name:'优化提示词',exact:true});
-    const card = form.getByRole('region',{name:'优化建议'});
+    const refine = form.getByRole('button',{name:'润色需求描述',exact:true});
+    const card = form.getByRole('region',{name:'润色建议'});
+    const drawer = form.locator('.composer-settings-drawer');
+    const settings = form.locator('.composer-settings-drawer > summary');
+    await settings.filter({hasText:'工作区已绑定'}).waitFor();
+    assert.equal(await drawer.evaluate((el:HTMLDetailsElement)=>el.open),false);
+    await settings.click();
     await form.locator('.composer-command').first().waitFor();
-    await t.test('settings and execution strip select and save the same Codex preferences',async()=>{
+    await t.test('settings dialog and drawer select and save the same Codex preferences',async()=>{
       const quick=form.getByRole('combobox',{name:'本次 Codex 模型'});
       assert.equal(await quick.locator('option:checked').textContent(),'默认（fixture-sol）');
       await quick.selectOption('fixture-astra');
@@ -215,6 +223,7 @@ test('RequirementComposer settings and prompt refinement', async t => {
       assert.deepEqual(await page.evaluate(async()=>(await window.arc.invoke('data')).codex_preferences),
         {model:'',reasoning_effort:'high'});
     });
+    await settings.click();
     assert.ok(await refine.isDisabled());
     await input.fill(goal);
     await checkIdleLayout(page,1024,768);

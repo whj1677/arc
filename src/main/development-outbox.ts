@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
-import {redact} from './providers';
+import {redact} from './redact';
 import type {CompletionBinding} from '../engineering';
 import {bindWorkspaceCompletion,safeFile} from './snapshot';
 

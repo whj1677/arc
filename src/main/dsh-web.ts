@@ -4,8 +4,9 @@ import { randomUUID } from 'node:crypto';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { setTimeout as pause } from 'node:timers/promises';
 import { dump } from 'js-yaml';
-import { dshCredential, resolveDsh } from './dsh';
-import { locate, readingDeadline, redact, stopTree, type ActiveProcess } from './providers';
+import { dshChildEnvironment, dshCredential, resolveDsh } from './dsh';
+import { locateNodeRuntime } from './executables';
+import { readingDeadline, redact, stopTree, type ActiveProcess } from './providers';
 import { readingLimits, type Run, type Snapshot, type ProviderProfile } from '../shared';
 
 const cleanLog = (text: string) => redact(text).replace(/([?&]token=)[^\s&#]+/gi, '$1[REDACTED]');
@@ -149,6 +150,18 @@ export function dshWebPrompt(options: Pick<Options, 'prompt' | 'outputSchema' | 
   return instructions + '\n' + options.prompt;
 }
 
+async function sourcePlugins(resources: string, contextPath: string, discovery?: boolean) {
+  const nodeRuntime = await locateNodeRuntime();
+  return [
+    { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: 'Use Arc tools to read the bound source snapshot and deliver the requested result.' } },
+    { id: 'arc-source', name: '@deepseek-ai/dsh-mcp-client', config: {
+      serverName: 'arc-frozen-source', transport: 'stdio', command: nodeRuntime.command,
+      ...(nodeRuntime.env ? { env: nodeRuntime.env } : {}),
+      args: [path.join(resources, 'dist', 'context-server.cjs'), contextPath, ...(discovery ? ['overview-discovery'] : [])], failOnStartupError: true,
+    } },
+  ];
+}
+
 export async function runDshWeb(options: Options): Promise<{ code: number; raw: string; stderr: string; protocol_error?: string; session_id?: string }> {
   const { run, profile, event } = options;
   const limits = options.toolFree ? {label: '优化提示词', total: 1, idle: undefined} : readingLimits({...options.run,provider_id:'dsh'}, options.snapshot);
@@ -167,13 +180,7 @@ export async function runDshWeb(options: Options): Promise<{ code: number; raw: 
   const [runtime, key] = await Promise.all([resolveDsh(profile.path), dshCredential()]);
   if (!key) throw Error('缺少本机 DSH 登录凭据');
   await fs.mkdir(home, { recursive: true });
-  const plugins = options.toolFree ? [] : [
-    { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: 'Use Arc tools to read the bound source snapshot and deliver the requested result.' } },
-    { id: 'arc-source', name: '@deepseek-ai/dsh-mcp-client', config: {
-      serverName: 'arc-frozen-source', transport: 'stdio', command: await locate('node'),
-      args: [path.join(options.resources, 'dist', 'context-server.cjs'), contextPath, ...(options.discovery ? ['overview-discovery'] : [])], failOnStartupError: true,
-    } },
-  ];
+  const plugins = options.toolFree ? [] : await sourcePlugins(options.resources, contextPath, options.discovery);
   const prompt = dshWebPrompt(options);
   await Promise.all([
     !options.toolFree && fs.writeFile(contextPath, JSON.stringify({ storage: options.storage, snapshot: options.snapshot, resultSchema: options.submitResult ? options.outputSchema : undefined })),
@@ -187,8 +194,7 @@ export async function runDshWeb(options: Options): Promise<{ code: number; raw: 
 
   if (options.shouldStart && !options.shouldStart()) throw Error('任务已取消，未启动 DSH Web');
   if (deadline !== undefined && Date.now() >= deadline) throw Error(timeoutMessage);
-  const env: NodeJS.ProcessEnv = { ...process.env, DSH_HOME: home, DEEPSEEK_API_KEY: key, DSH_PERMISSION_MODE: 'read-only', NO_COLOR: '1' };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env: NodeJS.ProcessEnv = { ...dshChildEnvironment(runtime), DSH_HOME: home, DEEPSEEK_API_KEY: key, DSH_PERMISSION_MODE: 'read-only', NO_COLOR: '1' };
   const child = spawn(runtime.command, [...runtime.prefix, '--profile', 'web', '--patch', patch, '--host', '127.0.0.1', '--port', '0', '--no-open'],
     { cwd, env, windowsHide: true, shell: false, stdio: ['pipe', 'pipe', 'pipe'] });
   let stderr = '';

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {flowLayout,edgeCaption,overlaps,cubicPoint} from '../src/ui/flow-layout';
 import type {AnalysisResult} from '../src/shared';
-const actual=JSON.parse(fs.readFileSync('evidence/trade-readable-20261020/feature-result.json','utf8')) as AnalysisResult;
+const actual=JSON.parse(fs.readFileSync('tests/fixtures/trade-feature-result.json','utf8')) as AnalysisResult;
 test('actual six-step graph has labelled curves without node or label collisions, including the retry branch',()=>{
  const layout=flowLayout(actual.nodes,actual.edges);assert.equal(layout.routes.length,6);
  for(const route of layout.routes){

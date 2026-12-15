@@ -19,6 +19,38 @@ test('registration recognizes releases from the same installation, rejects unrel
  assert.equal(ownedArcRegistration({...old,transport:{...old.transport,command:'unrelated.exe'}},resources),false);
 });
 
+test('installed Arc can register again only with its own script, command and Node environment',()=>{
+ const install=process.platform==='win32'?'D:\\Apps\\Arc':'/opt/Arc',resources=path.join(install,'resources/app');
+ const script=path.join(resources,'dist/arc-mcp.cjs'),connection=path.join(os.tmpdir(),'mcp/connection.json');
+ const env={ELECTRON_RUN_AS_NODE:'1'};
+ const transport={type:'stdio',command:path.join(install,'Arc.exe'),args:[script,connection],env};
+ const owns=(changes:object)=>ownedArcRegistration({transport:{...transport,...changes}},resources);
+ assert.equal(owns({}),true);
+ assert.equal(owns({command:'node',env:undefined}),true);
+ assert.equal(owns({env:undefined}),false);
+ assert.equal(owns({env:{ELECTRON_RUN_AS_NODE:'0'}}),false);
+ assert.equal(owns({env:{...env,ARC_MCP_HOST:'dsh'}}),false);
+ assert.equal(owns({env_vars:['ARC_MCP_HOST']}),false);
+ assert.equal(owns({command:'node.exe'}),false);
+ assert.equal(owns({command:path.join(install,'../other/Arc.exe')}),false);
+ assert.equal(owns({args:[script,path.join(install,'connection.json')]}),false);
+ assert.equal(owns({command:'node',env:{},args:[path.join(install,'../../dist/arc-mcp.cjs'),connection]}),false);
+ const other=path.join(install,'../other');
+ assert.equal(owns({command:path.join(other,'arc'),args:[path.join(other,'resources/app/dist/arc-mcp.cjs'),connection]}),false,
+   'a third-party arc entry with a matching executable and script layout must not be replaced');
+});
+
+test('development and release registrations share only the same ARC root',()=>{
+ const root=path.resolve('test-install'),resources=path.join(root,'release/new/resources/app');
+ const electron=path.join(root,'node_modules/electron/dist/electron.exe'),old=path.join(root,'release/old');
+ const owns=(command:string,script:string)=>ownedArcRegistration({transport:{
+   type:'stdio',command,args:[script,path.join(root,'mcp/connection.json')],env:{ELECTRON_RUN_AS_NODE:'1'}
+ }},resources);
+ assert.equal(owns(electron,path.join(root,'dist/arc-mcp.cjs')),true);
+ assert.equal(owns(path.join(old,'Arc.exe'),path.join(old,'resources/app/dist/arc-mcp.cjs')),true);
+ assert.equal(owns(path.resolve('another-install/node_modules/electron/dist/electron.exe'),path.join(root,'dist/arc-mcp.cjs')),false);
+});
+
 test('explicit retired-file repair reaches the chosen task through an already-running proxy, survives restart, and respects revoke',async()=>{
  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'arc-rebind-')),source=path.join(dir,'source');await fs.mkdir(source);await fs.writeFile(path.join(source,'a.ts'),'export const a=1;');
  const service=new ArcService(path.join(dir,'current'),path.resolve('.')),project=await service.openProject(source),scene=service.addFeature(project.project_id,'评审需求文档').scenario;

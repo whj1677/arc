@@ -1,0 +1,274 @@
+{
+  "schema_version": "1.0",
+  "fictional": true,
+  "result_id": "result-trade-walk",
+  "binding": { "project_id": "project-trade-walk", "feature_id": "feature-trade-walk", "scenario_id": "scenario-trade-walk", "question_revision_id": "question-trade-walk", "source_snapshot_id": "snapshot-trade-walk", "run_id": "run-trade-walk" },
+  "provider": { "provider_id": "demo", "connection_id": "local-demo", "adapter_version": "1.0.0-fixture" },
+  "summary": { "text": "交易主线依次生成计划、确认状态、登记完成和复核记录。", "claim_ids": ["claim-generated-plan", "claim-confirmed-state", "claim-completed-record", "claim-rejected-plan"] },
+  "coverage": { "covered_scope": ["图中的虚构业务步骤及其关系。"], "unresolved_scope": [] },
+  "nodes": [
+    {
+      "node_id": "generate",
+      "kind": "stage",
+      "label": "生成计划",
+      "description": "生成待确认的交易计划。",
+      "inputs": [],
+      "outputs": [
+        {
+          "io_id": "generated-plan-out",
+          "name": "交易计划",
+          "availability": "specified",
+          "data_type": "record",
+          "value_or_shape": "交易计划",
+          "description": "传递交易计划。",
+          "claim_ids": ["claim-generated-plan"],
+          "evidence_ids": ["ev-trade-walk"]
+        }
+      ],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    },
+    {
+      "node_id": "confirm",
+      "kind": "decision",
+      "label": "确认计划",
+      "description": "确认计划，或在条件不满足时拒绝。",
+      "inputs": [
+        {
+          "io_id": "generated-plan-in",
+          "name": "交易计划",
+          "availability": "specified",
+          "data_type": "record",
+          "value_or_shape": "交易计划",
+          "description": "传递交易计划。",
+          "claim_ids": ["claim-generated-plan"],
+          "evidence_ids": ["ev-trade-walk"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "confirmed-state-out",
+          "name": "确认状态",
+          "availability": "specified",
+          "data_type": "record",
+          "value_or_shape": "确认状态",
+          "description": "传递确认状态。",
+          "claim_ids": ["claim-confirmed-state"],
+          "evidence_ids": ["ev-trade-walk"]
+        }
+      ],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    },
+    {
+      "node_id": "complete",
+      "kind": "stage",
+      "label": "完成交易",
+      "description": "根据确认状态登记完成记录。",
+      "inputs": [
+        {
+          "io_id": "confirmed-state-in",
+          "name": "确认状态",
+          "availability": "specified",
+          "data_type": "record",
+          "value_or_shape": "确认状态",
+          "description": "传递确认状态。",
+          "claim_ids": ["claim-confirmed-state"],
+          "evidence_ids": ["ev-trade-walk"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "completed-record-out",
+          "name": "完成记录",
+          "availability": "specified",
+          "data_type": "record",
+          "value_or_shape": "完成记录",
+          "description": "传递完成记录。",
+          "claim_ids": ["claim-completed-record"],
+          "evidence_ids": ["ev-trade-walk"]
+        }
+      ],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    },
+    {
+      "node_id": "review",
+      "kind": "stage",
+      "label": "复核记录",
+      "description": "检查交易的完成记录。",
+      "inputs": [
+        {
+          "io_id": "completed-record-in",
+          "name": "完成记录",
+          "availability": "specified",
+          "data_type": "record",
+          "value_or_shape": "完成记录",
+          "description": "传递完成记录。",
+          "claim_ids": ["claim-completed-record"],
+          "evidence_ids": ["ev-trade-walk"]
+        }
+      ],
+      "outputs": [],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    },
+    {
+      "node_id": "reject",
+      "kind": "stage",
+      "label": "拒绝计划",
+      "description": "处理计划确认失败。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": [],
+      "evidence_ids": [],
+      "execution_context": { "kind": "unknown", "identity": null, "label": "未知执行上下文", "status": "unknown", "claim_ids": [], "evidence_ids": [] }
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "generated-plan",
+      "kind": "control_flow",
+      "source_node_id": "generate",
+      "target_node_id": "confirm",
+      "label": "计划生成",
+      "status": "source_supported",
+      "claim_ids": ["claim-generated-plan"],
+      "evidence_ids": ["ev-trade-walk"],
+      "transfers": [
+        {
+          "label": "交易计划",
+          "source_output_id": "generated-plan-out",
+          "target_input_id": "generated-plan-in",
+          "status": "source_supported",
+          "claim_ids": ["claim-generated-plan"],
+          "evidence_ids": ["ev-trade-walk"]
+        }
+      ]
+    },
+    {
+      "edge_id": "confirmed-state",
+      "kind": "control_flow",
+      "source_node_id": "confirm",
+      "target_node_id": "complete",
+      "label": "状态已确认",
+      "status": "source_supported",
+      "claim_ids": ["claim-confirmed-state"],
+      "evidence_ids": ["ev-trade-walk"],
+      "transfers": [
+        {
+          "label": "确认状态",
+          "source_output_id": "confirmed-state-out",
+          "target_input_id": "confirmed-state-in",
+          "status": "source_supported",
+          "claim_ids": ["claim-confirmed-state"],
+          "evidence_ids": ["ev-trade-walk"]
+        }
+      ]
+    },
+    {
+      "edge_id": "completed-record",
+      "kind": "control_flow",
+      "source_node_id": "complete",
+      "target_node_id": "review",
+      "label": "记录已完成",
+      "status": "source_supported",
+      "claim_ids": ["claim-completed-record"],
+      "evidence_ids": ["ev-trade-walk"],
+      "transfers": [
+        {
+          "label": "完成记录",
+          "source_output_id": "completed-record-out",
+          "target_input_id": "completed-record-in",
+          "status": "source_supported",
+          "claim_ids": ["claim-completed-record"],
+          "evidence_ids": ["ev-trade-walk"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rejected-plan",
+      "kind": "control_flow",
+      "source_node_id": "confirm",
+      "target_node_id": "reject",
+      "label": "条件不满足",
+      "status": "source_supported",
+      "claim_ids": ["claim-rejected-plan"],
+      "evidence_ids": ["ev-trade-walk"]
+    },
+    {
+      "edge_id": "uncertain-return",
+      "kind": "return",
+      "source_node_id": "review",
+      "target_node_id": "confirm",
+      "label": "可能返回回执",
+      "status": "inferred",
+      "claim_ids": ["claim-uncertain-return"],
+      "evidence_ids": []
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "claim-generated-plan",
+      "statement": "生成的计划交给确认步骤。",
+      "status": "source_supported",
+      "rationale": "虚构流程定义中的显式关系。",
+      "limitations": [],
+      "evidence_ids": ["ev-trade-walk"],
+      "targets": { "node_ids": ["generate", "confirm"], "edge_ids": ["generated-plan"], "io_ids": ["generated-plan-out", "generated-plan-in"] }
+    },
+    {
+      "claim_id": "claim-confirmed-state",
+      "statement": "确认状态交给完成步骤。",
+      "status": "source_supported",
+      "rationale": "虚构流程定义中的显式关系。",
+      "limitations": [],
+      "evidence_ids": ["ev-trade-walk"],
+      "targets": { "node_ids": ["confirm", "complete"], "edge_ids": ["confirmed-state"], "io_ids": ["confirmed-state-out", "confirmed-state-in"] }
+    },
+    {
+      "claim_id": "claim-completed-record",
+      "statement": "完成记录交给复核步骤。",
+      "status": "source_supported",
+      "rationale": "虚构流程定义中的显式关系。",
+      "limitations": [],
+      "evidence_ids": ["ev-trade-walk"],
+      "targets": { "node_ids": ["complete", "review"], "edge_ids": ["completed-record"], "io_ids": ["completed-record-out", "completed-record-in"] }
+    },
+    {
+      "claim_id": "claim-rejected-plan",
+      "statement": "不能确认的计划走拒绝分支。",
+      "status": "source_supported",
+      "rationale": "虚构流程定义中的显式关系。",
+      "limitations": [],
+      "evidence_ids": ["ev-trade-walk"],
+      "targets": { "node_ids": ["confirm", "reject"], "edge_ids": ["rejected-plan"], "io_ids": [] }
+    },
+    {
+      "claim_id": "claim-uncertain-return",
+      "statement": "复核可能把回执返回给确认步骤。",
+      "status": "inferred",
+      "rationale": "虚构流程未确认回执的实际方向。",
+      "limitations": [],
+      "evidence_ids": [],
+      "targets": { "node_ids": ["review", "confirm"], "edge_ids": ["uncertain-return"], "io_ids": [] }
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "ev-trade-walk",
+      "source_snapshot_id": "snapshot-trade-walk",
+      "path": "trade-walk.txt",
+      "line_start": 1,
+      "line_end": 4,
+      "content_sha256": "60414314a9a18fe2fa6437b2311014bade75389464e40ecef08a0f09a702fa34",
+      "role": "context",
+      "note": "用于图与时间线测试的虚构流程锚点。"
+    }
+  ],
+  "gaps": []
+}

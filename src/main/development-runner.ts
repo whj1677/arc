@@ -10,7 +10,8 @@ import type {EngineeringTask,EngineeringContext,DevelopmentStep,VerificationEvid
 import {engineeringSectionCategories,type SaveEngineeringEntry} from '../engineering';
 import {approvedRequirement,effectiveTaskBoundaries} from '../task-boundaries';
 import type {CodexPreferences,ProviderProfile} from '../shared';
-import {codexChildEnvironment,codexModelArguments,JsonLines,CodexTurnErrors,stopTree,redact,locate,type ActiveProcess} from './providers';
+import {codexChildEnvironment,codexModelArguments,JsonLines,CodexTurnErrors,stopTree,redact,type ActiveProcess} from './providers';
+import {locate,locateNodeRuntime} from './executables';
 import {readCodexConfiguration} from './codex-configuration';
 import {resolveDevelopmentScope} from './development-scope';
 import {transportSchema} from './validation';
@@ -121,11 +122,12 @@ async function scopedDevelopmentConfig(program:string,workspace:string,files:str
 }
 
 async function verifyFileSandbox(program:string,workspace:string,files:string[],env:NodeJS.ProcessEnv,config:{profile:string;overrides:string[]}){
-  const node=await locate('node');
+  const nodeRuntime=await locateNodeRuntime();
   const marker=path.join(workspace,'.arc-scope-probe-'+randomUUID());
   const script="const fs=require('node:fs');const [marker,...files]=process.argv.slice(1);for(const file of files)fs.closeSync(fs.openSync(file,'r+'));try{fs.closeSync(fs.openSync(marker,'wx'));throw Error('工作区根目录可以新建未授权文件');}catch(error){if(!['EACCES','EPERM','EROFS'].includes(error.code))throw error;}console.log('ARC_WORKSPACE_SANDBOX_READY');";
   try{
-    const check=await probeDevelopmentSandbox(program,workspace,env,{...config,command:[node,'-e',script,marker,...files]});
+    const check=await probeDevelopmentSandbox(program,workspace,nodeRuntime.env?{...env,...nodeRuntime.env}:env,
+      {...config,command:[nodeRuntime.command,'-e',script,marker,...files]});
     if(!check.supported)throw Error('当前 Codex 版本没有文件权限沙箱的预检接口。');
   }finally{await fs.rm(marker,{force:true});}
 }
