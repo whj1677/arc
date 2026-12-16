@@ -1,4 +1,5 @@
 import type {AnalysisResult} from '../shared';
+import {matchCallEdge} from '../feature-graph-guide';
 import {functionSequence,callStepKey} from './function-sequence-model';
 import {edgeSelection} from './reading-target';
 import {functionChain,functionSource,functionFocus} from './function-chain';
@@ -21,16 +22,18 @@ export function functionCallMap(result:AnalysisResult,pathId:string,selectedId='
   const columns=[...new Set([...graph.positions.values()].map(p=>p.x))].sort((a,b)=>a-b);
   const boxes=new Map(nodes.map(n=>{const p=graph.positions.get(n.node_id)!;return [n.node_id,{x:20+columns.indexOf(p.x)*columnPitch,y:0,w:nodeWidth,h:nodeHeight}];}));
   const nodeSources=new Map(nodes.map(n=>[n.node_id,functionSource(result,n)]));
-  function sourceLinks(from:string,to:string,evidenceIds:readonly string[],matching:typeof edges){
+  function sourceLinks(from:string,to:string,evidenceIds:readonly string[],edge?:typeof edges[number]){
     const caller=nodeSources.get(from),callee=nodeSources.get(to);
-    return {edgeIds:matching.map(e=>e.edge_id),status:matching.length&&matching.every(e=>e.status==='source_supported')?'source_supported' as const:'unknown' as const,
+    return {edgeIds:edge?[edge.edge_id]:[],status:edge?.status==='source_supported'?'source_supported' as const:'unknown' as const,
       callerDefinition:caller?.definition,callerDeclaration:caller?.declaration,calleeDefinition:callee?.definition,calleeDeclaration:callee?.declaration,
       callsites:result.evidence.filter(e=>e.role==='callsite'&&evidenceIds.includes(e.evidence_id)),
       fileRelation:caller?.path&&callee?.path?(caller.path===callee.path?'same-file' as const:'cross-file' as const):'unknown' as const};
   }
-  const links=sequence?steps.filter(s=>s.from_node_id&&ids.has(s.from_node_id)&&ids.has(s.to_node_id)).map(s=>({id:callStepKey(sequence.path.id,s.id),from:s.from_node_id!,to:s.to_node_id,kind:s.kind,input:s.input,condition:s.condition,label:s.text,
-    ...sourceLinks(s.from_node_id!,s.to_node_id,s.evidence_ids,edges.filter(e=>e.source_node_id===s.from_node_id&&e.target_node_id===s.to_node_id&&e.kind===(s.kind==='call'?'sync_call':'execution_boundary')))})):
-    edges.map(e=>({id:edgeSelection(e.edge_id),from:e.source_node_id,to:e.target_node_id,kind:e.kind==='execution_boundary'?'dispatch':'call',input:'传入内容待确认',condition:e.condition||'',label:e.label,...sourceLinks(e.source_node_id,e.target_node_id,e.evidence_ids||[],[e])}));
+  const links=sequence?steps.filter(s=>s.from_node_id&&ids.has(s.from_node_id)&&ids.has(s.to_node_id)).map(s=>{
+    const edge=matchCallEdge(result,s);
+    return {id:callStepKey(sequence.path.id,s.id),from:s.from_node_id!,to:s.to_node_id,kind:s.kind,input:s.input,
+      condition:s.condition||edge?.condition||'',label:edge?.label||s.text,...sourceLinks(s.from_node_id!,s.to_node_id,s.evidence_ids,edge)};
+  }):edges.map(e=>({id:edgeSelection(e.edge_id),from:e.source_node_id,to:e.target_node_id,kind:e.kind==='execution_boundary'?'dispatch':'call',input:'传入内容待确认',condition:e.condition||'',label:e.label,...sourceLinks(e.source_node_id,e.target_node_id,e.evidence_ids||[],e)}));
   const grouped=new Map<string,{path:string|null;nodes:typeof nodes}>();
   for(const n of nodes){const path=nodeSources.get(n.node_id)!.path,key=path===null?`unknown:${n.node_id}`:`file:${path}`;const group=grouped.get(key)||{path,nodes:[]};group.nodes.push(n);grouped.set(key,group);}
   const selfCalls=new Map<string,typeof links>();
@@ -61,30 +64,40 @@ export function functionCallMap(result:AnalysisResult,pathId:string,selectedId='
   for(const calls of selfCalls.values()){
     calls.forEach((link,index)=>routes.set(link.id,recursiveCallRoute(boxes.get(link.from)!,index)));
   }
-  const channels=new Map<number,{id:string;sx:number;sy:number;tx:number;ty:number;labelY:number}[]>();
+  const bandByNode=new Map(fileGroups.flatMap(g=>g.nodes.map(n=>[n.node_id,g.bounds] as const)));
+  const channels=new Map<number,{id:string;sx:number;sy:number;tx:number;ty:number;labelY:number;corridor?:number}[]>();
   for(const link of links){
     if(link.from===link.to)continue;
     const a=boxes.get(link.from)!,b=boxes.get(link.to)!;
-    const sx=a.x+a.w,sy=a.y+a.h/2,tx=b.x>a.x?b.x-4:b.x+b.w+4,ty=b.y+b.h/2;
-    const channel=channels.get(sx)||[];
-    channel.push({id:link.id,sx,sy,tx,ty,labelY:(sy+ty)/2});
-    channels.set(sx,channel);
+    // A cycle shares one column. Both endpoints then face the same right-side channel.
+    const direction=b.x<a.x?-1:1;
+    const sx=direction>0?a.x+a.w:a.x,sy=a.y+a.h/2,tx=b.x>a.x?b.x-4:b.x+b.w+4,ty=b.y+b.h/2;
+    const cx=sx+direction*(columnPitch-nodeWidth)/2;
+    // Cross intervening columns only in the gap outside the caller's file band.
+    const band=bandByNode.get(link.from)!;
+    const corridor=Math.abs(b.x-a.x)>columnPitch?(ty<band.y?band.y-12:band.y+band.h+12):undefined;
+    const channel=channels.get(cx)||[];
+    channel.push({id:link.id,sx,sy,tx,ty,corridor,labelY:(sy+(corridor??ty))/2});
+    channels.set(cx,channel);
   }
-  for(const [right,channel] of channels){
-    // A call can skip columns. Its label stays in the first empty channel.
-    const cx=right+(columnPitch-nodeWidth)/2;
+  for(const [cx,channel] of channels){
     let nextLabelY=0;
-    for(const {id,sx,sy,tx,ty,labelY} of channel.sort((a,b)=>a.labelY-b.labelY)){
+    for(const {id,sx,sy,tx,ty,labelY,corridor} of channel.sort((a,b)=>a.labelY-b.labelY)){
       let cy=Math.max(labelY,nextLabelY);
       // Keep cross-file call labels clear of file-group header strips.
       for(const group of fileGroups){
-        const headTop=group.bounds.y-4,headBottom=group.bounds.y+36;
-        if(cy+31>headTop&&cy-31<headBottom){
-          const above=headTop-33;
-          cy=above>=nextLabelY&&above>=Math.min(sy,ty)-10?above:headBottom+34;
+        const headTop=group.bounds.y-4,headBottom=group.bounds.y+40,margin=callLabelHeight(true)/2+2;
+        if(cy+margin>headTop&&cy-margin<headBottom){
+          const above=headTop-margin;
+          cy=above>=nextLabelY&&above>=Math.min(sy,ty)-10?above:headBottom+margin;
         }
       }
-      const d=`M${sx} ${sy} C${cx} ${sy} ${cx} ${cy} ${cx} ${cy} S${cx} ${ty} ${tx} ${ty}`;
+      // Use absolute coordinate pairs so SVG export can rescale the vertical axis.
+      let d=`M${sx} ${sy} C${cx} ${sy} ${cx} ${cy} ${cx} ${cy} S${cx} ${ty} ${tx} ${ty}`;
+      if(corridor!==undefined){
+        const sign=Math.sign(tx-sx),out=cx+sign*90,into=tx-sign*8;
+        d=`M${sx} ${sy} L${sx+sign*8} ${sy} L${sx+sign*8} ${cy} L${out} ${cy} L${out} ${corridor} L${into} ${corridor} L${into} ${ty} L${tx} ${ty}`;
+      }
       routes.set(id,{d,labelX:cx-callLabelWidth/2,labelY:cy});
       nextLabelY=cy+labelSpacing;
     }

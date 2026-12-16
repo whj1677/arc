@@ -13,6 +13,7 @@ import { architectureDocumentToAnalysisResult, applyModuleDelete, type Architect
 import type { ArchitectureEditor } from '../src/ui/useArchitectureDocument';
 import { DeleteImpactDetails, draftDeleteImpact } from '../src/ui/ArchitectureDeleteDialog';
 import { reviseRelation } from '../src/ui/ArchitectureDetailFields';
+import { ArchitectureUpdatePanel } from '../src/ui/ArchitectureUpdatePanel';
 import { SystemDetail } from '../src/ui/SystemDetail';
 
 const node = (node_id: string, label: string, evidence_ids: string[]) => ({
@@ -56,6 +57,29 @@ test('component detail links only source-related features in its snapshot and sh
   assert.match(html, /指向 \/ 调用 · 1[\s\S]*?data-edge-id="publish"[\s\S]*?缓存/);
   assert.match(html, /来自 \/ 被调用 · 1[\s\S]*?data-edge-id="samples"[\s\S]*?采样入口/);
 });
+
+test('flat and crowded directories require exact files, while explicit directory bindings cover descendants', () => {
+  const core = result.nodes[1];
+  for (const dir of ['src', 'src/main', 'src/ui', 'lib', 'app']) {
+    const ids = (file: string) => componentContext(core, { ...result, evidence: result.evidence.map(e =>
+      e.evidence_id === 'core' ? { ...e, path: dir + '/state.cpp' }
+        : e.evidence_id === 'near' ? { ...e, path: dir + '/' + file } : e) }).features.map(n => n.node_id);
+    assert.deepEqual(ids('other.cpp'), ['reading']);
+    assert.deepEqual(ids('state.cpp'), ['feature', 'reading']);
+  }
+  const crowded = { ...result, snapshot_paths: Array.from({ length: 11 }, (_, i) => 'app/battery/' + i + '.cpp') };
+  const nested = { ...result, snapshot_paths: ['app/battery/io/write.cpp'] };
+  for (const view of [crowded, nested])
+    assert.deepEqual(componentContext(core, view).features.map(n => n.node_id), ['reading']);
+
+  const mod: ArchitectureModule = { id: 'core', name: '电池控制', kind: 'stage', layer: 'core', summary: '',
+    evidence: [], origin: 'manual', implementation_status: 'implemented', updated_at: 'now',
+    code_links: [{ id: 'dir', path: 'app/battery/', kind: 'directory', origin: 'manual' }] };
+  const base = { ...result, claims: [], nodes: result.nodes.map(n => ({ ...n, inputs: [], outputs: [],
+    execution_context: { ...n.execution_context, claim_ids: [] } })) };
+  const view = architectureDocumentToAnalysisResult(makeDocument([mod], []), base);
+  assert.deepEqual(componentContext(view.nodes[0], view).features.map(n => n.node_id), ['feature', 'reading']);
+});
 test('edge detail exposes both endpoints, transfer, evidence and claim limits', () => {
   const html = detail('edge/publish');
   for (const text of ['数据发布', '电池控制', '缓存', '最新状态', '状态字', '状态快照', '1 个文件 · 1 处依据', 'app/battery/state.cpp', '未测运行频率'])
@@ -81,6 +105,20 @@ test('a saved component selection highlights direct neighbors and directional la
   assert.deepEqual(dimmed.map(match => match[1]).sort(), ['child', 'store']);
   assert.equal((html.match(/class="architecture-edge-caption/g) ?? []).length, 2);
   assert.doesNotMatch(markup('feature'), /显示全部|architecture-node-dimmed|architecture-edge-caption/);
+});
+
+test('dense maps keep resting edges quiet and account for every caption on focus', () => {
+  const edges = Array.from({ length: 20 }, (_, i) => edge('publish-' + i, 'core', 'cache'));
+  const graph = { ...result, edges, architecture: { node_ids: ['core', 'cache'], edge_ids: edges.map(e => e.edge_id) } } as AnalysisResult;
+  const noop = () => {};
+  const render = (selected: string) => renderToStaticMarkup(createElement(Architecture, {
+    result: graph, selected, select: noop, inspect: noop, modules: noop, zoom: 1, search: '',
+  }));
+  assert.equal((render('').match(/architecture-link confirmed quiet/g) ?? []).length, edges.length);
+  const focused = render('core');
+  const shown = (focused.match(/class="architecture-edge-caption/g) ?? []).length;
+  assert.ok(shown > 0 && shown < edges.length);
+  assert.ok(focused.includes(`还有 ${edges.length - shown} 条关联，详见右侧`));
 });
 
 test('architecture selection survives leaving the card and the three views remain independently navigable', async t => {
@@ -180,6 +218,49 @@ function makeDocument(modules: ArchitectureModule[], relations: ArchitectureRela
     modules, relations, layout: { positions: {}, manual_positions: [] }, exclusions: [], review_items: [],
     update_status: 'up_to_date', created_at: 'now', updated_at: 'now' };
 }
+
+test('read mode omits empty notes and distinguishes confirmed revisions, inferences and manual links', () => {
+  const modules = ['core', 'cache'].map((id): ArchitectureModule => ({
+    id, name: id, kind: 'resource', layer: 'core', summary: '', evidence: [], code_links: [],
+    origin: 'manual_override', implementation_status: 'implemented', updated_at: 'now',
+  }));
+  const original: ArchitectureRelation = { id: 'publish', from: 'core', to: 'cache', label: '发布', kind: 'data_publish',
+    status: 'confirmed', evidence: [result.evidence[0]], origin: 'code_analysis', updated_at: 'now' };
+  const edited = reviseRelation(original, { label: '发布最新状态', from: original.from });
+  assert.equal(edited.status, 'confirmed');
+  assert.equal(edited.origin, 'manual_override');
+  assert.equal(reviseRelation(edited, { notes: '复核完成' }).status, 'confirmed');
+  assert.equal(reviseRelation(edited, { kind: 'dependency' }).status, 'manual');
+  const doc = makeDocument(modules, [edited, { ...edited, id: 'guess', status: 'inferred' },
+    { ...edited, id: 'added', origin: 'manual', status: 'manual' }]);
+  doc.layout = { manual_positions: ['cache'], positions: { cache: { x: 300, y: -150 } } };
+  const view = architectureDocumentToAnalysisResult(doc, { ...result, claims: [], nodes: [], feature_catalog: undefined });
+  assert.deepEqual(view.edges.map(e => e.status), ['source_supported', 'inferred', 'user_clue']);
+  assert.deepEqual(view.edges[0].claim_ids, []);
+  const noop = () => {};
+  const editor = { doc, savedDoc: doc, editMode: false, versions: [], updateBusy: 'idle' } as unknown as ArchitectureEditor;
+  const props = { editor, result: view, select: noop, inspect: noop, search: '', zoom: 1, modules: noop };
+  const map = renderToStaticMarkup(createElement(Architecture, { ...props, selected: '' }));
+  for (const text of ['layer-core', '归属：核心层', '人工修订', 'markerUnits="userSpaceOnUse"',
+    'architecture-link confirmed', 'architecture-link uncertain', 'architecture-link manual'])
+    assert.ok(map.includes(text), text);
+  for (const selected of ['core', 'edge/publish']) {
+    const html = renderToStaticMarkup(createElement(SystemDetail, { ...props, selected, openFeature: noop, openEvidence: noop }));
+    assert.doesNotMatch(html, /人工说明|人工备注/);
+  }
+});
+
+test('update panel prefers feature titles and abbreviates unknown feature identifiers', () => {
+  const doc = makeDocument([], []);
+  const unknown = 'feature-9feac789-67e3-4cb6-8d8d-dd34f65d70f9';
+  doc.pending_changes_summary = { checked_at: 'now', changed_files: [], has_changes: true, detection_reliable: true,
+    impact_preview: { mode: 'local_module', reason: '', affected_module_ids: [], reused_module_ids: [],
+      affected_feature_ids: ['known', unknown], unmapped_files: [] } };
+  const html = renderToStaticMarkup(createElement(ArchitectureUpdatePanel, { doc, editor: { doc } as ArchitectureEditor,
+    warnings: null, featureNames: { known: '温差报警' } }));
+  assert.match(html, /温差报警、功能 9feac789/);
+  assert.ok(!html.includes(unknown));
+});
 
 test('delete review counts draft descendants and lists the relations removed by the selected strategy', () => {
   const template: ArchitectureModule = { id: '', name: '', kind: 'stage', layer: 'core', summary: '', code_links: [],

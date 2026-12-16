@@ -67,6 +67,14 @@ test('explicit entry keeps outgoing-only business stages in core even when searc
 });
 
 function checkGeometry(m: ReturnType<typeof architectureMap>) {
+  for (const [i, layer] of m.layers.entries()) {
+    if (i) assert.ok(m.layers[i - 1].y + m.layers[i - 1].height < layer.y);
+    for (const [id, box] of m.boxes) {
+      if (box.crossTier || m.nodeLayers.get(id) !== m.nodeLayers.get(layer.roots[0])) continue;
+      assert.ok(box.x > layer.x && box.x + box.width < layer.x + layer.width &&
+        box.y > layer.y && box.y + box.height < layer.y + layer.height, id + ' outside ' + layer.id);
+    }
+  }
   for (const [id, box] of m.boxes) {
     for (const [other, b] of m.boxes) {
       if (id !== other) assert.ok(!overlaps(box, b), 'Card collision: ' + id + ' / ' + other);
@@ -138,8 +146,8 @@ test('the 21-component bams topology fits in five or six rows with separated par
     assert.deepEqual(m.layers.map(l => l.roots.length), [2, 11, 8]);
     assert.ok(m.layers[0].roots.includes('writer'));
     assert.equal(new Set([...m.boxes.values()].map(b => b.y)).size, columns === 6 ? 5 : 6);
-    assert.ok(m.height <= 1100 && m.width <= columns * 224 + 32);
-    for (const b of m.boxes.values()) assert.deepEqual([b.width, b.height], [204, 82]);
+    assert.ok(m.height <= 1100 && m.width <= columns * 248 + 32);
+    for (const b of m.boxes.values()) assert.deepEqual([b.width, b.height], [224, 96]);
     assert.equal(m.degrees.get('battery'), 7);
     assert.ok(m.hubs.has('battery'));
     assert.ok(m.layers[1].roots.includes('wave'));
@@ -186,7 +194,7 @@ test('layered cards show responsibility and feature counts while detailed eviden
 });
 
 
-test('document layout keeps exact coordinates and filters hidden items without modifying the saved document', () => {
+function documentFixture(): ArchitectureDocument {
   const module = (id: string, layer: ArchitectureModule['layer']): ArchitectureModule => ({
     id, name: id, kind: 'stage', layer, summary: '', evidence: [], code_links: [],
     origin: 'manual', implementation_status: 'planned', updated_at: '',
@@ -194,13 +202,17 @@ test('document layout keeps exact coordinates and filters hidden items without m
   const relation = (id: string, from: string, to: string): ArchitectureRelation => ({
     id, from, to, label: id, kind: 'dependency', evidence: [], origin: 'manual', status: 'manual', updated_at: '',
   });
-  const doc: ArchitectureDocument = {
+  return {
     id: 'arch', project_id: 'project', branch_key: 'main', title: '工程架构', version: 1, summary: '',
     modules: [module('a', 'entry'), { ...module('b', 'foundation'), parent_id: 'a' }, { ...module('hidden', 'core'), hidden: true }],
     relations: [relation('ab', 'a', 'b'), relation('ba', 'b', 'a'), relation('invisible', 'hidden', 'a'), { ...relation('removed', 'a', 'b'), hidden: true }],
-    layout: { positions: { a: { x: -85, y: -160 }, b: { x: 1500, y: 1900 } }, manual_positions: ['b'] },
+    layout: { positions: { a: { x: -85, y: -160 }, b: { x: 1500, y: 1900 } }, manual_positions: ['b'], auto_layout_version: 2 },
     created_at: '', updated_at: '', exclusions: [], review_items: [], update_status: 'up_to_date',
   };
+}
+
+test('v2 document layout keeps exact coordinates and filters hidden items without modifying the saved document', () => {
+  const doc = documentFixture();
   const before = structuredClone(doc);
   const map = architectureMap(doc);
   assert.deepEqual([...map.boxes.keys()], ['a', 'b']);
@@ -211,6 +223,7 @@ test('document layout keeps exact coordinates and filters hidden items without m
     assert.ok(x > map.minX && y > map.minY && x + width < map.minX + map.width && y + height < map.minY + map.height);
   }
   assert.deepEqual(map.edges.map(e => e.edge_id), ['ab', 'ba']);
+  assert.equal(map.boxes.get('b')!.crossTier, true);
   assert.notDeepEqual(map.links[0].labelPos, map.links[1].labelPos);
   const firstPath = map.links[0].path.match(/-?[\d.]+/g)!.map(Number);
   const reversePath = map.links[1].path.match(/-?[\d.]+/g)!.map(Number);
@@ -219,6 +232,60 @@ test('document layout keeps exact coordinates and filters hidden items without m
   assert.deepEqual(Object.keys(auto).sort(), ['a', 'b', 'hidden']);
   assert.notDeepEqual(auto.b, doc.layout.positions.b);
   const moved = moveArchitectureModule(doc, 'a', { x: 20, y: 30 });
-  assert.deepEqual(moved, { ...doc, layout: { positions: { ...doc.layout.positions, a: { x: 20, y: 30 } }, manual_positions: ['b', 'a'] } });
+  assert.deepEqual(moved, { ...doc, layout: { ...doc.layout, positions: { ...doc.layout.positions, a: { x: 20, y: 30 } }, manual_positions: ['b', 'a'] } });
   assert.deepEqual(doc, before);
+});
+
+test('legacy positions reflow onto the v2 pitch and preserve only dragged cards', () => {
+  const doc = documentFixture();
+  doc.modules[1] = { ...doc.modules[0], id: 'b', name: 'b' };
+  doc.relations = doc.relations.slice(0, 1);
+  doc.layout = { positions: { a: { x: 16, y: 50 }, b: { x: 240, y: 50 } }, manual_positions: [], auto_layout_version: 1 };
+  const map = architectureMap(doc);
+  const a = map.boxes.get('a')!, b = map.boxes.get('b')!;
+  assert.equal(b.x - a.x, 248);
+  const [start, , , end] = map.links[0].curves[0];
+  assert.deepEqual(start, { x: a.x + a.width, y: a.y + a.height / 2 });
+  assert.deepEqual(end, { x: b.x, y: b.y + b.height / 2 });
+  const dragged = moveArchitectureModule(doc, 'b', { x: a.x, y: a.y });
+  assert.deepEqual(dragged.layout, { positions: { b: { x: a.x, y: a.y } }, manual_positions: ['b'], auto_layout_version: 2 });
+  const moved = architectureMap(dragged);
+  assert.deepEqual(moved.boxes.get('b'), a);
+  assert.deepEqual(moved.boxes.get('a'), b);
+  checkGeometry(moved);
+  delete doc.layout.auto_layout_version;
+  assert.deepEqual(architectureMap(doc).boxes, map.boxes);
+});
+
+test('saved automatic rows keep their own bands across window sizes, filtering and horizontal collision pushes', () => {
+  const doc = documentFixture();
+  doc.modules = ['front', 'entry', 'start', 'input'].map(id => ({ ...doc.modules[0], id, name: id }));
+  doc.modules.push({ ...doc.modules[0], id: 'sink', name: 'sink', layer: 'foundation' });
+  doc.relations = [];
+  doc.layout = { positions: computeAutoLayoutPositions(doc, 600), manual_positions: [], auto_layout_version: 2 };
+  for (const query of ['', 's']) {
+    const map = architectureMap(doc, query, 6);
+    assert.equal(map.boxes.get('sink')!.y, doc.layout.positions.sink.y);
+    checkGeometry(map);
+  }
+  const moved = architectureMap(moveArchitectureModule(doc, 'start', doc.layout.positions.front), '', 2);
+  assert.ok(moved.layers[0].width > moved.layoutWidth);
+  checkGeometry(moved);
+});
+
+test('same-row arcs stagger between cards and titles, even when a return passes a tall export card', () => {
+  const ids = ['a', 'b', 'c', 'd'];
+  const result = { ...fixture(ids.map(id => node(id)), [edge('one', 'a', 'c'), edge('two', 'a', 'c'),
+    edge('three', 'a', 'd'), edge('back', 'c', 'a')]), module_layers: { a: 'core', b: 'core', c: 'core', d: 'core' } as const };
+  const y = architectureMap(result).boxes.get('a')!.y;
+  const positions = Object.fromEntries(ids.map((id, i) => [id, { x: 16 + i * 248, y }]));
+  const map = architectureMap(result, '', 4, positions);
+  const aisles = map.links.map(link => link.curves[0][1].y);
+  assert.equal(new Set(aisles).size, 4);
+  assert.ok(aisles[2] < aisles[1] && aisles[1] < aisles[0]);
+  assert.ok(Math.min(...aisles) >= map.layers[0].y + 32 + 10);
+  checkGeometry(map);
+  const measured = architectureMap({ ...result, module_layout: { positions, manual_positions: ids } }, '', 4,
+    undefined, id => id === 'b' ? 300 : 96);
+  checkGeometry(measured);
 });

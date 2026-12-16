@@ -8,7 +8,7 @@ import './composition.css';
 interface Props {result:AnalysisResult;title:string;selected:string;select:(id:string)=>void;zoom:number;search:string;expanded:readonly string[];toggle:(id:string)=>void;architecture:()=>void;dependencies?:()=>void;variant?:'system'|'analysis'|'modules'|'dependencies';focus?:string}
 export function Composition({result,title,selected,select,zoom,search,expanded,toggle,architecture,dependencies,variant='system',focus}:Props){
  const ref=useRef<HTMLDivElement>(null),[lines,setLines]=useState<{id:string;d:string;color:string;relation:boolean}[]>([]);
- const colors=['#8dcbbb','#c0b0e8','#ddbf8f','#98bedb'];
+ const colors=['#1f6f5b','#5b4b9a','#9a6219','#2a6486'];
  const links=variant==='dependencies'?result.edges.filter(e=>e.kind==='dependency'):['system','modules'].includes(variant)?[]:result.edges;
  const catalogNodes=new Set(result.feature_catalog?.groups.flatMap(g=>g.node_ids)||[]);
  const members=focus?[focus]:variant==='system'?result.architecture?.node_ids||[]:variant==='dependencies'?[...new Set(links.map(e=>e.source_node_id))]:result.nodes.filter(n=>!n.parent_node_id&&!n.source_scope&&!catalogNodes.has(n.node_id)).map(n=>n.node_id);

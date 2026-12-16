@@ -1174,6 +1174,14 @@ dialog::backdrop {
 .graph-node .node-io b {
   color: var(--accent);
 }
+.edge-label.transfer.selected {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.transfer-pair small,
+.composition-relation.transfer small,
+.composition-relation.transfer span {
+  color: var(--ink-secondary);
+}
 .evidence-button,
 .module-partner,
 .system-edge-endpoints button {
@@ -1433,22 +1441,7 @@ dialog::backdrop {
   color: var(--accent-hover);
 }
 
-.composition-root, .composition-topic, .composition-relation {
-  background: var(--surface);
-  border-color: var(--border);
-  color: var(--ink);
-  box-shadow: var(--shadow-xs);
-}
-.composition-root small, .composition-intro p, .composition-boundary, .filemap-select small { color: var(--muted); }
-.composition-topic.selected { background: var(--soft) !important; }
-.composition-relation.transfer { background: var(--soft); }
-.composition-topic-actions button, .composition-navigation button { color: var(--ink-secondary); }
-.composition-connectors path { stroke: #8cab91; }
-.composition-intro h2, .composition-root strong { color: var(--accent-hover); }
-.composition-children .composition-topic { background: var(--surface); }
-.composition-fold { background: var(--surface-tint); color: var(--ink-secondary); }
-.composition-relation span, .composition-relation small, .file-summary .summary-state, .file-summary .file-scope-meta { color: var(--muted); }
-
+.filemap-select small { color: var(--muted); }
 .filemap-tree { background: var(--surface); border-color: var(--border); }
 .filemap-root, .filemap-branch > .filemap-children { border-color: var(--border-subtle); }
 .filemap-select, .filemap-fold, .filemap-more { background: transparent; box-shadow: none; }

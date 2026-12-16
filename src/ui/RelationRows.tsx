@@ -7,7 +7,7 @@ import {edgeNames} from './Graph';
 export function RelationRows({result,edges,selected,select,zoom,label}:{result:AnalysisResult;edges:AnalysisResult['edges'];selected:string;select:(id:string)=>void;zoom:number;label:string}){
   const height=edges.length*118+12;
   return <svg className="relation-diagram" data-zoom-surface width={650*zoom} height={height*zoom} viewBox={`0 0 650 ${height}`} role="group" aria-label={label}>
-    <defs><marker id="row-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L7,4 L0,8" fill="#acd0ff"/></marker></defs>
+    <defs><marker id="row-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L7,4 L0,8" fill="context-stroke"/></marker></defs>
     {edges.map((edge,i)=>{
       const a=result.nodes.find(n=>n.node_id===edge.source_node_id),b=result.nodes.find(n=>n.node_id===edge.target_node_id),caption=edgeCaption(edge),y=12+i*118;
       if(!a||!b)return null;

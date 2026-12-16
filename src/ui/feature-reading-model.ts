@@ -1,5 +1,5 @@
 import type {AnalysisResult,ReadingGuide,ReadingState,ReadingTarget} from '../shared';
-import {savedReadingGuide} from '../feature-graph-guide';
+import {guideStepLinks, matchCallEdge, savedReadingGuide} from '../feature-graph-guide';
 import {timelineModel} from './timeline-model';
 import {selectedCallStep} from './function-sequence-model';
 import {edgeSelection} from './reading-target';
@@ -71,28 +71,34 @@ export function readingObjectDetail(result: AnalysisResult, guide: ReadingGuide,
   const item = guideItem(guide, selected);
   if (!item) return;
   const step = 'node_ids' in item ? item : undefined;
-  const nodeIds = new Set(step?.node_ids);
-  const nodes = result.nodes.filter(node => nodeIds.has(node.node_id));
-  const incoming = result.edges.filter(edge => nodeIds.has(edge.target_node_id) && !nodeIds.has(edge.source_node_id));
-  const outgoing = result.edges.filter(edge => nodeIds.has(edge.source_node_id) && !nodeIds.has(edge.target_node_id));
+  const walkStep = step && guideStepLinks(result, guide).get(step.id);
+  const edge = walkStep && matchCallEdge(result, walkStep);
+  const nodeIds = new Set(walkStep ? [walkStep.to_node_id] : step?.node_ids);
+  // Walkthroughs already supply invocation-specific input, output, evidence and order.
+  const nodes = walkStep ? [] : result.nodes.filter(node => nodeIds.has(node.node_id));
+  const incoming = walkStep ? (edge ? [edge] : []) : result.edges.filter(edge => nodeIds.has(edge.target_node_id) && !nodeIds.has(edge.source_node_id));
+  const outgoing = walkStep ? [] : result.edges.filter(edge => nodeIds.has(edge.source_node_id) && !nodeIds.has(edge.target_node_id));
   const io = nodes.flatMap(node => [...node.inputs, ...node.outputs]);
   const contexts = nodes.map(node => node.execution_context);
   const conditions = [
     ...contexts.filter(context => context.kind !== 'unknown' && context.status !== 'unknown' && context.label.trim())
       .map(context => ({ text: context.label, status: context.status })),
-    ...incoming.flatMap(edge => edge.condition?.trim() ? [{ text: edge.condition, status: edge.status }] : []),
+    ...(walkStep?.condition.trim() ? [{ text: walkStep.condition, status: edge?.status ?? 'source_supported' as const }]
+      : incoming.flatMap(edge => edge.condition?.trim() ? [{ text: edge.condition, status: edge.status }] : [])),
   ].filter((condition, index, all) => all.findIndex(other => other.text === condition.text && other.status === condition.status) === index);
   const references = new Map(result.evidence.map(evidence => [evidence.evidence_id, evidence]));
   const directEvidenceIds = unique([
-    ...item.evidence_ids,
+    ...(walkStep ?? item).evidence_ids,
     ...[...nodes, ...io, ...contexts].flatMap(object => object.evidence_ids),
   ]);
-  const anchors = unique([...directEvidenceIds, ...incoming.filter(edge => edge.condition?.trim()).flatMap(edge => edge.evidence_ids)]).flatMap(id => {
+  const anchors = unique([...directEvidenceIds, ...incoming.filter(edge => !walkStep && edge.condition?.trim()).flatMap(edge => edge.evidence_ids)]).flatMap(id => {
     const evidence = references.get(id);
     return evidence ? [evidence] : [];
   });
-  const primaryEvidence = ('path' in item ? anchors.find(evidence => evidence.path === item.path) : anchors[0]);
+  const primaryEvidence = 'path' in item ? anchors.find(evidence => evidence.path === item.path)
+    : walkStep ? anchors.find(evidence => evidence.role === 'callsite') ?? anchors[0] : anchors[0];
   const readWrite = (field: 'inputs' | 'outputs', role: 'read' | 'write') => unique([
+    ...(walkStep ? [role === 'read' ? walkStep.input : walkStep.output] : []),
     ...nodes.flatMap(node => node[field]).filter(value => value.availability !== 'unknown')
       .map(value => [value.name, value.description !== value.name && value.description].filter(Boolean).join(' · ')),
     ...anchors.filter(evidence => directEvidenceIds.includes(evidence.evidence_id) && evidence.role === role)
@@ -100,12 +106,17 @@ export function readingObjectDetail(result: AnalysisResult, guide: ReadingGuide,
   ]);
   const ioIds = new Set(io.map(value => value.io_id));
   const directClaimIds = new Set([...nodes, ...io, ...contexts].flatMap(object => object.claim_ids));
-  const claims = result.claims.filter(claim => directClaimIds.has(claim.claim_id)
+  const edgeIds = new Set([...incoming, ...outgoing].map(edge => edge.edge_id));
+  const claims = result.claims.filter(claim => walkStep && claim.targets.edge_ids.length
+    ? claim.targets.edge_ids.some(id => edgeIds.has(id))
+    : directClaimIds.has(claim.claim_id)
     || claim.targets.node_ids.some(id => nodeIds.has(id)) || claim.targets.io_ids.some(id => ioIds.has(id)));
   const claimIds = new Set(claims.map(claim => claim.claim_id));
-  const edgeIds = new Set([...incoming, ...outgoing].map(edge => edge.edge_id));
-  const gaps = result.gaps.filter(gap => gap.related_node_ids.some(id => nodeIds.has(id))
-    || gap.related_edge_ids?.some(id => edgeIds.has(id)) || gap.claim_ids.some(id => claimIds.has(id)));
+  const gaps = result.gaps.filter(gap => {
+    const relatedEdge = gap.related_edge_ids?.some(id => edgeIds.has(id));
+    if (walkStep && gap.related_edge_ids?.length) return relatedEdge;
+    return relatedEdge || gap.related_node_ids.some(id => nodeIds.has(id)) || gap.claim_ids.some(id => claimIds.has(id));
+  });
 
   const path = guide.paths.find(path => path.id === pathId) ?? (step && guidePathForStep(guide, step.id));
   const paths = path ? [path.step_ids, ...path.lanes.map(lane => lane.step_ids), path.failure_ids] : [];

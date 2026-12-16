@@ -12,6 +12,7 @@ interface Props extends ArchitectureReviewActions {
   doc: ArchitectureDocument;
   editor: ArchitectureEditor;
   warnings: React.ReactNode;
+  featureNames?: Record<string, string>;
 }
 
 const categories = {
@@ -102,17 +103,18 @@ function ReviewCard({ item, editor, branch, readFingerprint, openEvidence, onRev
   </article>;
 }
 
-function unitName(key: string) {
+function unitName(key: string, featureName: (id: string) => string) {
   // Imported documents may have arbitrary outcome keys. Preserve those identifiers verbatim.
   try {
     const parsed: unknown = JSON.parse(key);
     if (Array.isArray(parsed) && parsed.length === 2 && typeof parsed[1] === 'string')
-      return (parsed[0] === 'feature' ? '功能走读 · ' : parsed[0] === 'unmapped' ? '未归属文件 · ' : '分析单元 · ') + parsed[1];
+      return parsed[0] === 'feature' ? '功能走读 · ' + featureName(parsed[1])
+        : (parsed[0] === 'unmapped' ? '未归属文件 · ' : '分析单元 · ') + parsed[1];
   } catch { return key; }
   return key;
 }
 
-export function ArchitectureUpdatePanel({ doc, editor, openEvidence, onReviewResolved, warnings }: Props) {
+export function ArchitectureUpdatePanel({ doc, editor, openEvidence, onReviewResolved, warnings, featureNames }: Props) {
   const [filter, setFilter] = useState<keyof typeof filters>('pending');
   const run = doc.last_update, pending = doc.pending_changes_summary;
   const baseline = run?.read_baseline ?? doc.baseline;
@@ -123,6 +125,7 @@ export function ArchitectureUpdatePanel({ doc, editor, openEvidence, onReviewRes
   const impact = checked ? pending.impact_preview : run?.impact_summary;
   const names = new Map(doc.modules.map(m => [m.id, m.name]));
   const moduleList = (ids: string[]) => ids.map(id => names.get(id) ?? id).join('、');
+  const featureName = (id: string) => featureNames?.[id] || '功能 ' + id.replace(/^feature-/, '').slice(0, 8);
   const failed = doc.modules.filter(m => m.analysis_status === 'failed' || run?.module_outcomes[m.id]?.status === 'failed');
   const failedModules = new Set(failed.map(m => JSON.stringify(['module', m.id])));
   const otherFailures = Object.entries(run?.unit_outcomes ?? {}).filter(([key, unit]) => unit.status === 'failed' && !failedModules.has(key));
@@ -154,7 +157,7 @@ export function ArchitectureUpdatePanel({ doc, editor, openEvidence, onReviewRes
         <p><strong>{modes[impact.mode]}</strong> · {impact.reason}</p>
         <p>影响 {impact.affected_module_ids.length} 个模块 {moduleList(impact.affected_module_ids)}</p>
         <p>已复用 {impact.reused_module_ids.length} 个未受影响模块 {moduleList(impact.reused_module_ids)}</p>
-        <p>受影响功能 · {impact.affected_feature_ids.join('、') || '无'}</p>
+        <p>受影响功能 · {impact.affected_feature_ids.map(featureName).join('、') || '无'}</p>
         {impact.unmapped_files.length > 0 && <p>未归属文件 · {impact.unmapped_files.join('、')}</p>}
       </>}
     </section>}
@@ -170,7 +173,7 @@ export function ArchitectureUpdatePanel({ doc, editor, openEvidence, onReviewRes
       </div>
       <ul>{failed.map(m => <li key={m.id}><strong>{m.name}</strong> · {m.analysis_error ?? run?.module_outcomes[m.id]?.error}
         {' '}<button disabled={disabled} onClick={() => void editor.updateAffected({ moduleIds: [m.id] })}>重试</button>
-      </li>)}{otherFailures.map(([key, unit]) => <li key={key}><strong>{unitName(key)}</strong> · {unit.error}</li>)}</ul>
+      </li>)}{otherFailures.map(([key, unit]) => <li key={key}><strong>{unitName(key, featureName)}</strong> · {unit.error}</li>)}</ul>
     </section>}
     <section aria-label="集中复核队列"><h3>集中复核队列</h3>
       <p>只有接受的建议会写入已确认架构或功能走读。</p>

@@ -83,3 +83,65 @@ test('selected walkthrough confines links to its entry and preserves per-step ca
   assert.deepEqual(functionCallMap(r,'one').focus.entryPath,['a']);
   const legacy=functionCallMap({...r,function_walkthroughs:undefined},'old','b');assert.equal(legacy.nodes.length,3);assert.equal(legacy.entry,undefined);
 });
+
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {FunctionCallMap} from '../src/ui/FunctionCallMap';
+import {callStepKey} from '../src/ui/function-sequence-model';
+
+test('shared callee definitions do not select a sibling callsite or its condition',()=>{
+  const store={...node('store'),label:'保存文档',function_details:{symbol:'store.save',definition_evidence_id:'def'}};
+  const calls=['first','retry'].map((id,i)=>({...edge(id,'entry','store'),label:i?'重试保存':'提交文档',
+    condition:i?'写入失败':'校验通过',evidence_ids:['def',id]}));
+  const steps=[...calls,{...calls[0],edge_id:'unknown',evidence_ids:['def']}].map(e=>({id:e.edge_id,kind:'call',from_node_id:'entry',
+    to_node_id:'store',input:'文档内容',text:'核对并保存文档',condition:'',evidence_ids:e.evidence_ids}));
+  const result={...fixture([node('entry'),store],calls),evidence:calls.map(c=>({evidence_id:c.edge_id,role:'callsite'})),
+    function_walkthroughs:[{id:'save',entry_node_id:'entry',steps}]} as unknown as AnalysisResult;
+  const map=functionCallMap(result,'save',edgeSelection('retry'));
+  assert.deepEqual(map.links.map(l=>[l.edgeIds,l.condition,l.callsites.map(s=>s.evidence_id)]),[
+    [['first'],'校验通过',['first']],[['retry'],'写入失败',['retry']],[[],'',[]],
+  ]);
+  const render=(selected:string)=>renderToStaticMarkup(React.createElement(FunctionCallMap,{
+    result,pathId:'save',selected,select:()=>{},search:'',zoom:1,evidence:()=>{},hideBottomSelection:true,
+  }));
+  const html=render(edgeSelection('retry'));
+  assert.ok(html.indexOf('function-map-labels')>html.lastIndexOf('data-function-node='));
+  assert.match(html,/<strong>保存文档<\/strong><code[^>]*>store.save<\/code>/);
+  assert.match(html,/<b>重试保存<\/b><small>传入：文档内容<\/small><small>条件：写入失败<\/small>/);
+  assert.match(html,/显示全部/);
+  assert.equal((html.match(/function-map-dim/g)||[]).length,4);
+  assert.doesNotMatch(html,/function-map-selection/);
+  assert.doesNotMatch(render(''),/显示全部|function-map-dim|on-entry-path/);
+});
+
+test('skip and backward calls cross columns outside function cards in the same file',()=>{
+  const nodes=['a','b','c'].map(id=>({...node(id),function_details:{symbol:id,definition_evidence_id:id}}));
+  const edges=[edge('ab','a','b'),edge('bc','b','c'),edge('ac','a','c')];
+  // A historical walkthrough can contain an unconfirmed reverse hop absent from the graph.
+  const steps=[...edges,edge('ca','c','a')].map(e=>({id:e.edge_id,kind:'call',from_node_id:e.source_node_id,to_node_id:e.target_node_id,evidence_ids:[]}));
+  const result={...fixture(nodes,edges),evidence:nodes.map(n=>({evidence_id:n.node_id,path:'same.ts',role:'definition'})),
+    function_walkthroughs:[{id:'flow',entry_node_id:'a',steps}]} as unknown as AnalysisResult;
+  const map=functionCallMap(result,'flow');
+  const middle=map.boxes.get('b')!;
+  for(const id of ['ac','ca']){
+    const route=map.routes.get(callStepKey('flow',id))!;
+    const points=route.d.split(/[ML]/).slice(1).map(pair=>pair.trim().split(' ').map(Number));
+    assert.ok(points.length>3);
+    for(let i=1;i<points.length;i++){
+      const [x,y]=points[i-1],[u,v]=points[i];
+      assert.ok(x===u||y===v);
+      assert.ok(Math.max(x,u)<=middle.x||Math.min(x,u)>=middle.x+middle.w||
+        Math.max(y,v)<=middle.y||Math.min(y,v)>=middle.y+middle.h);
+    }
+  }
+});
+
+test('a cycle routes in the channel to the right of every card in its column',()=>{
+  const map=functionCallMap(fixture(['a','b','c'].map(id=>node(id)),[
+    edge('ab','a','b'),edge('bc','b','c'),edge('ca','c','a'),
+  ]),'');
+  const middle=map.boxes.get('b')!,right=middle.x+middle.w;
+  const route=map.routes.get(edgeSelection('ca'))!;
+  assert.ok(route.labelX>right);
+  for(const [,x] of route.d.matchAll(/(\d+) (\d+)/g))assert.ok(Number(x)>=right);
+});

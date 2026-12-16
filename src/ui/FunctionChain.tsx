@@ -1,5 +1,6 @@
 import React,{useId,useMemo,useState} from 'react';
 import type {AnalysisResult,SourceEvidence} from '../shared';
+import {guideStepLinks,savedReadingGuide} from '../feature-graph-guide';
 import {FunctionCallMap} from './FunctionCallMap';
 import {functionCallMap} from './function-call-map';
 import {functionInfo,functionSource} from './function-chain';
@@ -9,7 +10,7 @@ import {SourceEditorActions} from './SourceEditorActions';
 
 const stepNames={entry:'入口',call:'调用',callback:'回调内调用',dispatch:'异步派发',return:'返回',work:'处理'};
 type FunctionChainMode='calls'|'time';
-export function FunctionChain({result,selected,select,zoom,search,pathId,onPath,evidence,mode:controlledMode,onModeChange,graphActions,showModeSwitch=true}:{result:AnalysisResult;selected:string;select:(id:string)=>void;zoom:number;search:string;pathId:string;onPath:(id:string,nodeId:string)=>void;evidence:(e:SourceEvidence)=>void;mode?:FunctionChainMode;onModeChange?:(mode:FunctionChainMode)=>void;graphActions?:React.ReactNode;showModeSwitch?:boolean}){
+export function FunctionChain({result,selected,select,zoom,search,pathId,onPath,evidence,mode:controlledMode,onModeChange,graphActions,showModeSwitch=true,hideBottomSelection}:{result:AnalysisResult;selected:string;select:(id:string)=>void;zoom:number;search:string;pathId:string;onPath:(id:string,nodeId:string)=>void;evidence:(e:SourceEvidence)=>void;mode?:FunctionChainMode;onModeChange?:(mode:FunctionChainMode)=>void;graphActions?:React.ReactNode;showModeSwitch?:boolean;hideBottomSelection?:boolean}){
   const [internalMode,setInternalMode]=useState<FunctionChainMode>('calls');
   const mode=controlledMode??internalMode;
   const changeMode=(next:FunctionChainMode)=>{if(controlledMode===undefined)setInternalMode(next);onModeChange?.(next);};
@@ -25,12 +26,14 @@ export function FunctionChain({result,selected,select,zoom,search,pathId,onPath,
       <p>{links.length?`已记录 ${links.length} 条函数关系，其中 ${confirmed} 条有源码支持。这版说明尚未确认完整调用顺序。`:
         ids.size?'当前结果已记录函数，尚未确认函数之间的调用关系。':'这版结果尚未记录此范围内的函数入口和调用关系。'}</p>
       {graphActions}
-      {ids.size>0&&<FunctionCallMap result={result} pathId="" selected={selected} select={select} search={search} zoom={zoom} evidence={evidence}/>}
+      {ids.size>0&&<FunctionCallMap result={result} pathId="" selected={selected} select={select} search={search} zoom={zoom} evidence={evidence} hideBottomSelection={hideBottomSelection}/>}
     </section>;
   }
   const headerHeight=104,firstMessageY=headerHeight+49;
-  const {path,participants}=model,width=Math.max(520,participants.length*236+70),height=firstMessageY+17+path.steps.length*68;
-  const x=(id:string|null)=>id===null?18:132+participants.findIndex(n=>n.node_id===id)*236;
+  const {path,participants}=model;
+  const entryInset=path.steps.some(step=>step.kind==='entry')?120:0;
+  const width=Math.max(520,participants.length*236+70+entryInset),height=firstMessageY+17+path.steps.length*68;
+  const x=(id:string|null)=>id===null?18:132+entryInset+participants.findIndex(n=>n.node_id===id)*236;
   const query=search.trim().toLowerCase();
   const symbol=(id:string|null)=>{const n=participants.find(n=>n.node_id===id);return n?.function_details?.symbol||n?.label||'外部触发';};
   return <section className="function-chain function-diagram" aria-label="函数走读">
@@ -47,17 +50,18 @@ export function FunctionChain({result,selected,select,zoom,search,pathId,onPath,
           : <strong>{path.label}</strong>}
       </label>
     </div>
-    {mode==='calls'?<FunctionCallMap result={result} pathId={path.id} selected={selected} select={select} search={search} zoom={zoom} evidence={evidence}/>:<>
+    {mode==='calls'?<FunctionCallMap result={result} pathId={path.id} selected={selected} select={select} search={search} zoom={zoom} evidence={evidence} hideBottomSelection={hideBottomSelection}/>:<>
     <div className="diagram-caption"><strong>调用时间图</strong><span>{path.steps.length} 个静态步骤 · 虚线表示返回，蓝线表示异步或回调</span></div>
     <Diagram key={result.result_id+path.id} width={width} height={height} zoom={zoom} label="每个函数一个节点的调用时间图" headerHeight={headerHeight} header={participants.map(node=>{
-      const full = symbol(node.node_id), parts = full.split('.'), file = functionSource(result, node).path;
+      const full = symbol(node.node_id), file = functionSource(result, node).path;
       return <foreignObject key={node.node_id} data-function-node={node.node_id} data-zoom-anchor x={x(node.node_id)-108} y="4" width="216" height="92">
         <button className="fn-participant" aria-pressed={selected===node.node_id} onClick={()=>select(node.node_id)} title={full+(file?'\n'+file:'')}>
           <small className="function-node-meta">
             {node.node_id===path.entry_node_id && <em className="function-entry-badge">入口</em>}
-            <span>{parts.slice(0,-1).join('.') || file?.split('/').at(-1) || '函数'}</span>
+            <span>{file?.split('/').at(-1) || '函数'}</span>
           </small>
-          <strong>{parts.at(-1)}</strong>
+          <strong>{node.label}</strong>
+          {full!==node.label&&<code className="function-node-symbol">{full}</code>}
         </button>
       </foreignObject>;
     })}>
@@ -66,8 +70,8 @@ export function FunctionChain({result,selected,select,zoom,search,pathId,onPath,
       {path.steps.map((step,i)=>{
         const sx=x(step.from_node_id),tx=x(step.to_node_id),y=firstMessageY+i*68,self=sx===tx,key=callStepKey(path.id,step.id);
         const d=self?`M${sx} ${y-16} h60 v26 h-60`:`M${sx} ${y} H${tx}`;
-        const label=step.kind==='return'?step.input:step.kind==='entry'?'进入 '+symbol(step.to_node_id).split('.').at(-1):step.text;
-        const lw=self?204:step.kind==='entry'?216:Math.max(86,Math.abs(sx-tx)-20);
+        const label=step.text;
+        const lw=self?204:Math.max(86,Math.abs(sx-tx)-20);
         const lx=self?Math.min(sx+14,width-lw-8):Math.min(sx,tx)+10;
         const match=!query||[symbol(step.from_node_id),symbol(step.to_node_id),step.text,step.input,step.output].join(' ').toLowerCase().includes(query);
         return <g key={step.id} className={`fn-message ${step.kind} ${selected===key?'selected':''} ${query&&!match?'diagram-dim':''}`} data-call-step={step.id} role="button" tabIndex={0} aria-label={`${i+1} ${stepNames[step.kind]}：${symbol(step.from_node_id)} → ${symbol(step.to_node_id)}，${step.text}`} onClick={()=>select(key)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(key);}}}>
@@ -93,12 +97,27 @@ function FunctionEvidence({data,label,open}:{
   </button>;
 }
 
-export function FunctionStepDetail({result,selection,select,evidence}:{result:AnalysisResult;selection:NonNullable<ReturnType<typeof selectedCallStep>>;select:(id:string)=>void;evidence:(e:SourceEvidence)=>void}){
+type BusinessLink={onOpenBusinessStep?:(stepId:string)=>void};
+function BusinessStepLink({result,nodeId,stepKey,onOpenBusinessStep}:BusinessLink & {result:AnalysisResult;nodeId:string;stepKey?:string}){
+  if(!onOpenBusinessStep)return null;
+  const guide=savedReadingGuide(result);
+  if(!guide)return null;
+  const candidates=guide.steps.filter(s=>s.node_ids.includes(nodeId));
+  const links=guideStepLinks(result,guide);
+  const matches=stepKey?candidates.filter(s=>links.get(s.id)?.step_key===stepKey || (candidates.length===1&&!links.has(s.id))):candidates;
+  return <>{matches.map(step=><button key={step.id} title={step.title} onClick={()=>onOpenBusinessStep(step.id)}>
+    所属业务步骤 →{matches.length>1 && ' '+step.title}
+  </button>)}</>;
+}
+
+export function FunctionStepDetail({result,selection,select,evidence,onOpenBusinessStep}:BusinessLink & {result:AnalysisResult;selection:NonNullable<ReturnType<typeof selectedCallStep>>;select:(id:string)=>void;evidence:(e:SourceEvidence)=>void}){
   const {path,step,index}=selection;
   const name=(id:string)=>{const node=result.nodes.find(item=>item.node_id===id);return node?.function_details?.symbol||node?.label||id;};
-  const relation=functionCallMap(result,path.id).links.find(link=>link.id===callStepKey(path.id,step.id));
+  const stepKey=callStepKey(path.id,step.id);
+  const relation=functionCallMap(result,path.id).links.find(link=>link.id===stepKey);
   const stepEvidence=result.evidence.filter(item=>step.evidence_ids.includes(item.evidence_id));
   return <article className="function-detail"><span className="eyebrow">{String(index+1).padStart(2,'0')} · {stepNames[step.kind]}</span><h2>{step.text}</h2>
+    <BusinessStepLink result={result} nodeId={step.to_node_id} stepKey={stepKey} onOpenBusinessStep={onOpenBusinessStep}/>
     <div className="function-step-pair">{step.from_node_id&&step.from_node_id!==step.to_node_id&&<><button onClick={()=>select(step.from_node_id!)}>{name(step.from_node_id)}</button><span>{step.kind==='return'?'┄ 返回到 →':'→'}</span></>}<button onClick={()=>select(step.to_node_id)}>{name(step.to_node_id)}</button></div>
     {step.condition&&<p className="function-condition"><strong>触发条件</strong>{step.condition}</p>}
     <dl className="function-step-facts">
@@ -122,12 +141,13 @@ export function FunctionStepDetail({result,selection,select,evidence}:{result:An
     <details><summary>这条路径的触发与边界</summary><p>{path.trigger}</p><p>{path.boundary}</p></details></article>;
 }
 
-export function FunctionDetail({result,node,select,evidence}:{result:AnalysisResult;node:AnalysisResult['nodes'][number];select:(id:string)=>void;evidence:(e:SourceEvidence)=>void}){
+export function FunctionDetail({result,node,select,evidence,onOpenBusinessStep}:BusinessLink & {result:AnalysisResult;node:AnalysisResult['nodes'][number];select:(id:string)=>void;evidence:(e:SourceEvidence)=>void}){
   const info=functionInfo(result,node),source=functionSource(result,node),calls=result.edges.filter(e=>['sync_call','execution_boundary'].includes(e.kind)&&(e.source_node_id===node.node_id||e.target_node_id===node.node_id));
   const location=source.definition??source.declaration;
   const ioList=(list:AnalysisResult['nodes'][number]['inputs']|null,unknown:string,empty:string)=>list===null?<p className="muted">{unknown}</p>:list.length?list.map(io=><article className="function-io" key={io.io_id}><strong>{io.name}</strong><span className="tag">{io.data_type||'类型未知'}</span><p>{io.description}</p>{io.value_or_shape&&<code>{io.value_or_shape}</code>}{io.availability!=='specified'&&<small className="warning">{io.availability==='partial'?'仅部分已知':'尚未查明'}</small>}</article>):<p>{empty}</p>;
   return <article className="function-detail">
     <span className="eyebrow">函数详情</span><h2 className="function-symbol">{info.details?.symbol||node.label}</h2><p>{node.description}</p>
+    <BusinessStepLink result={result} nodeId={node.node_id} onOpenBusinessStep={onOpenBusinessStep}/>
     {info.details?.signature && <code className="function-signature">{info.details.signature}</code>}
     <h3>定义与声明</h3>
     {source.definition?<FunctionEvidence data={source.definition} label="函数定义（实现）" open={evidence}/>:<p className="muted">{source.declaration?'当前只记录了声明位置；声明不等于函数实现。':'尚未记录准确的函数定义或声明文件。下方来源引用不自动等于所属文件。'}</p>}

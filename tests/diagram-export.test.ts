@@ -45,16 +45,19 @@ test('CJK, ASCII and XML-special characters survive multiline SVG text', () => {
   const content = '控制ＡＢ<工程> & QueueBuffer_LONG1234';
   const lines = wrapSvgLines(content, 76, 14);
   assert.equal(lines.join(''), content);
-  assert.ok(lines.length > 1 && lines.every(l => svgTextWidth(l, 14) <= 76));
-  assert.deepEqual(wrapSvgLines('电池温度', 28, 14), ['电池', '温度']);
+  assert.ok(lines.length > 1 && lines.every(l => svgTextWidth(l, 14) <= 76 * 0.92));
+  assert.deepEqual(wrapSvgLines('电池温度', 31, 14), ['电池', '温度']);
   assert.deepEqual(wrapSvgLines('1234', 34, 14), ['1234']);
+  assert.ok(svgTextWidth('il1I', 14) < svgTextWidth('abc2', 14));
+  assert.ok(svgTextWidth('abc2', 14) < svgTextWidth('ACBD', 14));
+  assert.deepEqual(wrapSvgLines('iiii', 24, 14, true), ['ii', 'ii']);
   assert.equal(escapeXml('<&>"\''), '&lt;&amp;&gt;&quot;&apos;');
   const wide = wrapSvgLines('wmwmwmmwwm模块', 42, 14);
   for (const mono of [false, true]) {
     const text = svgText(wide, 0, 14, 14, { mono });
-    const widths = [...text.matchAll(/textLength="([\d.]+)" lengthAdjust="spacingAndGlyphs"/g)].map(m => Number(m[1]));
-    assert.equal(widths.length, wide.length);
-    assert.ok(widths.every(w => w > 0 && w <= 42));
+    assert.doesNotMatch(text, /textLength|lengthAdjust/);
+    assert.deepEqual([...text.matchAll(/<tspan[^>]*>(.*?)<\/tspan>/g)].map(m => m[1]), wide);
+    assert.ok(wide.every(line => svgTextWidth(line, 14) <= 42 * 0.92));
   }
 });
 
@@ -66,6 +69,11 @@ test('A16 whole SVG is deterministic, offscreen-inclusive, standalone and faithf
   assert.deepEqual([out.nodeCount, out.edgeCount, out.externalBoundaryCount], [5, 5, 0]);
   assert.ok(out.width > 2900);
   assert.match(out.svg, /data-component-id="sink"><rect x="2700" y="-180"/);
+  const layers = [...out.svg.matchAll(/<rect x="[^"]+" y="([^"]+)" width="([^"]+)" height="([^"]+)" data-layer="([^"]+)"/g)]
+    .map(([, y, w, h, id]) => ({ y: +y, width: +w, bottom: +y + +h, id }));
+  assert.deepEqual(layers.map(l => l.id), ['boundary', 'core', 'infrastructure']);
+  assert.ok(layers.every((l, i) => l.y >= 0 && l.width < 2700 && (!i || layers[i - 1].bottom < l.y)));
+  assert.match(out.svg, /fill="#f6f8f5".+fill="#12362d"/);
   assert.match(out.svg, /data-parent-id="core"/);
   assert.match(out.svg, /data-edge-id="up"[^>]+data-from="child" data-to="core"[^>]+ C[^>]+url\(#arrow-return\)/);
   for (const kind of ['default', 'external', 'uncertain', 'exception', 'return'])
@@ -87,6 +95,63 @@ test('A16 whole SVG is deterministic, offscreen-inclusive, standalone and faithf
   assert.equal(computeArchitectureScope(doc, '持久化').includedModules.length, 2);
   assert.equal(renderArchitectureSvg({ doc, search: '持久化', projectName: '工程' }).edgeCount, 1);
   assert.match(architectureExportStatus({ ...doc, update_status: 'changes_pending' }), /有变化待分析/);
+});
+
+test('measured cards in consecutive rows ignore saved automatic coordinates without pushing right', () => {
+  const doc = fixture();
+  doc.modules = ['one', 'two', 'three'].map(id => module(id, id, { summary: longTitle.repeat(4) }));
+  doc.relations = [];
+  doc.layout = { positions: { one: { x: 16, y: 50 }, two: { x: 16, y: 164 }, three: { x: 16, y: 278 } },
+    manual_positions: [], auto_layout_version: 2 };
+  const { svg } = renderArchitectureSvg({ doc, projectName: '工程', columns: 1 });
+  const boxes = [...svgRects(svg, 'data-component-id').values()];
+  assert.equal(boxes.length, 3);
+  assert.ok(boxes.every((b, i) => b.width === 224 && b.x === 16 && b.height > 300 && (!i || boxes[i - 1].y + boxes[i - 1].height < b.y)));
+});
+
+test('architecture badges distinguish status and preserve verified wording revisions as solid links', () => {
+  const doc = fixture();
+  Object.assign(doc.modules[0], { origin: 'manual_override', analysis_status: 'updated' });
+  doc.relations[0].origin = 'manual_override';
+  Object.assign(doc.relations[1], { status: 'manual', origin: 'manual' });
+  const { svg } = renderArchitectureSvg({ doc, projectName: '工程' });
+  for (const [text, fill] of Object.entries({ 已更新: '#dff3e8', 更新失败: '#fbe8e5', 人工补充: '#ecf3fb',
+    人工修订: '#ecf3fb', 待核实: '#fff0ce', 规划中: '#fbebcb' })) {
+    assert.match(svg, new RegExp(`fill="${fill}"/><text[^>]+><tspan[^>]+>${text}</tspan>`));
+  }
+  assert.doesNotMatch(svg.match(/data-edge-id="begin"[^>]+/)![0], /stroke-dasharray/);
+  assert.match(svg, /data-edge-id="down"[^>]+stroke-dasharray="1 4"/);
+  assert.match(svg, /data-edge-id="publish"[^>]+stroke-dasharray="6 3"/);
+});
+
+test('dense exports number visible edges and preserve every endpoint and full label below the map', () => {
+  const doc = fixture();
+  doc.modules = Array.from({ length: 6 }, (_, i) => module(`m${i}`, `模块${i}`));
+  doc.relations = doc.modules.flatMap((a, i) => doc.modules.slice(i + 1).map(b =>
+    edge(a.id + b.id, a.id, b.id, `传递配置<${a.id} & ${b.id}>` + '并检查结果'.repeat(12))));
+  doc.layout = { positions: {}, manual_positions: [] };
+  const { svg, edgeCount } = renderArchitectureSvg({ doc, projectName: '工程' });
+  assert.equal(edgeCount, 15);
+  const captions = svgRects(svg, 'data-edge-label');
+  assert.equal(captions.size, 15);
+  const occupied = [...svgRects(svg, 'data-component-id').values()];
+  for (const box of captions.values()) {
+    assert.ok(box.width <= 36 && box.height <= 24 && !occupied.some(other => overlaps(box, other)));
+    occupied.push(box);
+  }
+  const rows = svgRects(svg, 'data-relation-row');
+  assert.equal(rows.size, 15);
+  let bottom = Math.max(...occupied.map(b => b.y + b.height));
+  doc.relations.forEach((r, i) => {
+    const row = rows.get(r.id)!;
+    assert.ok(row.y >= bottom);
+    bottom = row.y + row.height;
+    const text = (attr: string) => svg.split(`<g ${attr}="${r.id}">`)[1].split('</g>')[0].replace(/<[^>]+>/g, '');
+    assert.equal(text('data-edge-label'), String(i + 1));
+    assert.equal(text('data-relation-row'), `${i + 1}模块${r.from.slice(1)} → 模块${r.to.slice(1)}${escapeXml(r.label)}`);
+  });
+  doc.relations[0].hidden = true;
+  assert.doesNotMatch(renderArchitectureSvg({ doc, projectName: '工程' }).svg, /data-relation-row/);
 });
 
 test('module subgraph preview and export retain directional external endpoints at each selected radius', () => {

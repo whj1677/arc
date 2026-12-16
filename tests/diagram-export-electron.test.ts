@@ -320,7 +320,7 @@ test('Electron exports frozen whole, subgraph and reading diagrams to standalone
     };
     await openReading();
     const reading = await inspectSvg(viewer, await write('采集走读.svg'));
-    for (const text of ['walk-frozen-1', snapshot, 'current', '测量温度', '传递结果', '温度值'])
+    for (const text of ['walk-frozen-1', snapshot, '当前快照可核对', '测量温度', '传递结果', '温度值'])
       assert.ok(reading.text.includes(text), text);
     assert.doesNotMatch(reading.text, /旧入口/);
     await openReading();

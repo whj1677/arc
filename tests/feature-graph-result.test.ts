@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import Ajv2020 from 'ajv/dist/2020';
 import { featureGraphPrompt, featureGraphSchema, prepareFeatureGraph } from '../src/main/feature-graph-result';
+import { featureGraphReadingGuide } from '../src/feature-graph-guide';
+import { validateReadingGuide } from '../src/main/reading-guide-validation';
 import { featureReadingModel, hasCollaborationRoles } from '../src/ui/feature-reading-model';
 import { readingQuestionTarget } from '../src/ui/reading-target';
 import { buildReadingContext, promptContext } from '../src/main/prompt-context';
@@ -99,6 +101,22 @@ test('feature graph rejects a wrong verbatim quote and an overlong frozen range'
   });
 });
 
+test('walkthrough-only anchors and caller definitions can supply verifiable callsites', async t => {
+  const { prepare } = await fixture(t);
+  const draft = graphDraft();
+  draft.calls[0].evidence_ids = ['submit-def', 'record-def'];
+  draft.walkthroughs[0].steps[1].evidence_ids = ['site', 'submit-def', 'record-def'];
+  const result = await prepare(draft);
+  const evidence = new Map(result.evidence.map(e => [e.evidence_id, e]));
+  const [site, shared, callee] = result.function_walkthroughs![0].steps[1].evidence_ids;
+  assert.equal(evidence.get(site)?.role, 'callsite');
+  assert.equal(evidence.get(shared)?.role, 'callsite');
+  assert.equal(evidence.get(shared)?.line_start, evidence.get('submit-def')?.line_start);
+  assert.equal(evidence.get('submit-def')?.role, 'definition');
+  assert.equal(evidence.get(callee)?.role, 'definition');
+  assert.deepEqual(result.edges[0].evidence_ids, [shared, callee]);
+});
+
 test('guide projects proven cross-file handoffs, duties and files for each entry, including older saved compact graphs', async t => {
   const { prepare, snapshot, run } = await fixture(t, {
     'main.c': ['extern int record(int value);', ...lines.slice(5)].join('\n'),
@@ -112,6 +130,12 @@ test('guide projects proven cross-file handoffs, duties and files for each entry
   draft.walkthroughs.push({ ...draft.walkthroughs[0], id: 'direct', label: '直接记录', entry_function_id: 'record',
     trigger: '调用 record', steps: [{ ...draft.walkthroughs[0].steps[0], to_function_id: 'record', evidence_ids: ['record-def'] }] });
   const result = await prepare(draft), guide = result.reading_guide!;
+  const walk = result.function_walkthroughs![0];
+  const withoutEntry = featureGraphReadingGuide(result, [{ ...walk, steps: walk.steps.slice(1) }], ['返回保存值']);
+  assert.deepEqual(validateReadingGuide({ ...result, reading_guide: withoutEntry }), []);
+  assert.deepEqual(withoutEntry.steps[0].node_ids, ['record']);
+  assert.deepEqual(withoutEntry.paths[0].files, ['main.c', 'storage/record.c']);
+  assert.deepEqual(withoutEntry.paths[0].role_ids, [withoutEntry.handoffs[0].from, withoutEntry.handoffs[0].to]);
   assert.deepEqual(guide.paths.map(p => p.files), [['main.c', 'storage/record.c'], ['storage/record.c']]);
   const [caller, receiver] = guide.roles;
   assert.deepEqual([caller.title, receiver.title], ['main.c', 'record.c']);
@@ -157,6 +181,7 @@ test('compact graph transport allows complex subsystems beyond the former path a
   assert.equal(validate({ ...expanded, functions: [...expanded.functions, draft.functions[0]] }), false);
   const prompt = featureGraphPrompt(run, snapshot, promptContext(snapshot, []));
   assert.match(prompt, /含首尾最多 80 行/);
+  assert.match(prompt, /functions.label.*4–12.*calls.label.*4–14.*动宾.*description/);
   assert.match(prompt, /list_symbols.*get_call_graph\(symbol, file, depth=2\)/);
   assert.match(prompt, /跨文件核对调用点与接收方定义/);
   assert.match(prompt, /syntax=reference[^\n]*注册\/绑定和触发双方证据/);

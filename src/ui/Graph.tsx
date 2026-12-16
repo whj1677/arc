@@ -22,7 +22,7 @@ export function Graph({result,selected,select,view,stage,expand,zoom,search,scop
   const stageNav=<div className="stage-nav">{stage&&<button onClick={()=>expand?.('')}>← 返回阶段总览</button>}{result.nodes.filter(n=>result.nodes.some(c=>c.parent_node_id===n.node_id)).map(n=><button key={n.node_id} onClick={()=>expand?.(n.node_id)}>查看内部：{n.label} · {result.nodes.filter(c=>c.parent_node_id===n.node_id).length}</button>)}</div>;
   const completeEdges=edges.filter(e=>shown.some(n=>n.node_id===e.source_node_id)&&shown.some(n=>n.node_id===e.target_node_id));
   if(dependencies)return <div className="dependency-view"><h2>谁依赖谁</h2><p className="graph-note">从使用方指向依赖项；点中间的标签查看用途与依据。这里不表示业务先后。</p>{architectureOnlyDependencies(result,completeEdges)&&<p className="warning dependency-gap">本版本只分析了系统组件之间的依赖，尚未覆盖内部模块和第三方软件包。需要 Agent 补充依赖分析；不能把这两类缺项当作没有依赖。</p>}<div className="flow-caption">{completeEdges.length} 条已分析依赖 · {shown.length} 个关联节点</div><RelationRows result={result} edges={completeEdges} selected={selected} select={select} zoom={zoom} label="依赖关系清单"/></div>;
-  if(view==='sequence')return canShowSequence(shown)?<div>{stageNav}<Sequence result={result} nodes={shown} selected={selected} select={select} zoom={zoom}/></div>:<div className="step-relations"><h2>步骤之间的关系</h2><p className="graph-note">这份说明没有可区分的执行上下文，因此按实际起点和终点展示关系，不绘制同一泳道的自循环。每行独立，行的位置不代表执行先后；条件与失败去向请点标签查看。</p><RelationRows result={result} edges={completeEdges} selected={selected} select={select} zoom={zoom} label="业务步骤关系"/></div>;
+  if(view==='sequence')return canShowSequence(shown)?<div>{stageNav}<Sequence visibleEdges={completeEdges} nodes={shown} selected={selected} select={select} zoom={zoom}/></div>:<div className="step-relations"><h2>步骤之间的关系</h2><p className="graph-note">这份说明没有可区分的执行上下文，因此按实际起点和终点展示关系，不绘制同一泳道的自循环。每行独立，行的位置不代表执行先后；条件与失败去向请点标签查看。</p><RelationRows result={result} edges={completeEdges} selected={selected} select={select} zoom={zoom} label="业务步骤关系"/></div>;
   const dense=completeEdges.length>shown.length;
   const focused=(scope|| (dense?'focus':'all'))==='focus';
   const focus=focusRelations(shown,completeEdges,selected);
@@ -35,7 +35,7 @@ export function Graph({result,selected,select,view,stage,expand,zoom,search,scop
     {folded&&<p className="graph-note">阶段内部已折叠。下面的关系列表仍保留跨层调用、失败条件与异步边界；展开后查看准确端点。</p>}
     <div className="flow-caption"><span>步骤与分支 · {shown.length} 个节点</span>{scopeTools}<small><span className="flow-legend">传递内容</span> / 条件关系 · 标签可点开</small></div>
     <svg className="graph" data-zoom-surface width={width*zoom} height={height*zoom} viewBox={`0 0 ${width} ${height}`} role="group" aria-label="关键调用关系图">
-      <defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#acd0ff"/></marker><marker id="data-arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#88edd0"/></marker></defs>
+      <defs><marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="context-stroke"/></marker><marker id="data-arrow" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="context-stroke"/></marker></defs>
       {routes.map(({edge,d,caption})=>{
         return <g key={edge.edge_id} className={`wire ${selected===edgeSelection(edge.edge_id)?'chosen':''}`} onClick={()=>select(edgeSelection(edge.edge_id))} tabIndex={0} role="button" aria-label={`${edgeNames[edge.kind]}：${edge.label}`} onKeyDown={e=>{if(e.key==='Enter')select(edgeSelection(edge.edge_id));}}>
           <title>{edgeNames[edge.kind]} · {edge.label} · {claimNames[edge.status]}</title>
@@ -64,18 +64,18 @@ export function Graph({result,selected,select,view,stage,expand,zoom,search,scop
     {shown.length===100&&<p className="warning">当前最多呈现 100 个节点，请按阶段或搜索聚焦；其余结果仍保存在说明中。</p>}
   </div>;
 }
-function Sequence({result,nodes,selected,select,zoom}:{result:AnalysisResult;nodes:AnalysisResult['nodes'];selected:string;select:(id:string)=>void;zoom:number}){
+function Sequence({visibleEdges,nodes,selected,select,zoom}:{visibleEdges:AnalysisResult['edges'];nodes:AnalysisResult['nodes'];selected:string;select:(id:string)=>void;zoom:number}){
   const participants=[...new Set(nodes.map(n=>n.execution_context.identity!))];
-  const width=Math.max(660,participants.length*190+80),height=result.edges.length*66+110;
+  const width=Math.max(660,participants.length*190+80),height=visibleEdges.length*66+110;
   const nx=(id:string)=>{const node=nodes.find(n=>n.node_id===id);return 130+participants.indexOf(node?.execution_context.identity||'')*190;};
   return <div><p className="graph-note">参与者按有依据的执行上下文分组。纵向仅列出来源关系，不是运行 trace，不推定全局时序或耗时。</p><svg data-zoom-surface width={width*zoom} height={height*zoom} viewBox={`0 0 ${width} ${height}`} role="group" aria-label="模块时序">
-    <defs><marker id="sequence-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L7,4 L0,8" fill="#acd0ff"/></marker></defs>
-    {participants.map((p,i)=><g key={p}><line x1={130+i*190} x2={130+i*190} y1="50" y2={height} stroke="#52647b" strokeDasharray="5 5"/><text x={130+i*190} y="25" textAnchor="middle" fill="#88edd0" fontSize="13">{p.slice(0,13)}</text></g>)}
-    {result.edges.filter(e=>nodes.some(n=>n.node_id===e.source_node_id)&&nodes.some(n=>n.node_id===e.target_node_id)).map((edge,i)=>{
+    <defs><marker id="sequence-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L7,4 L0,8" fill="context-stroke"/></marker></defs>
+    {participants.map((p,i)=><g key={p}><line x1={130+i*190} x2={130+i*190} y1="50" y2={height} stroke="var(--border-strong)" strokeDasharray="5 5"/><text x={130+i*190} y="25" textAnchor="middle" fill="var(--ink)" fontSize="13">{p.slice(0,13)}</text></g>)}
+    {visibleEdges.map((edge,i)=>{
       const a=nx(edge.source_node_id),b=nx(edge.target_node_id),y=90+i*66;
       return <g key={edge.edge_id} role="button" tabIndex={0} aria-label={`时序关系 ${edge.label}`} onClick={()=>select(edgeSelection(edge.edge_id))} onKeyDown={e=>{if(e.key==='Enter')select(edgeSelection(edge.edge_id));}} className={`wire ${selected===edgeSelection(edge.edge_id)?'chosen':''}`}>
         <title>{edge.label}</title><path d={a===b?`M${a},${y} h50 v25 h-50`:`M${a},${y} H${b}`} fill="none" className={`wire-line ${edge.kind}`} markerEnd="url(#sequence-arrow)"/>
-        <text x={Math.min(a,b)+8} y={y-9} fill={selected===edgeSelection(edge.edge_id)?'#88edd0':'#ced8e6'} fontSize="13">{edgeNames[edge.kind]} · {edge.label.slice(0,28)}</text>
+        <text x={Math.min(a,b)+8} y={y-9} fill={selected===edgeSelection(edge.edge_id)?'var(--accent)':'var(--ink-secondary)'} fontSize="13">{edgeNames[edge.kind]} · {edge.label.slice(0,28)}</text>
       </g>;
     })}
   </svg></div>;

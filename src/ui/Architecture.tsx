@@ -30,6 +30,7 @@ interface Props {
 }
 type Node = AnalysisResult['nodes'][number];
 type Edge = AnalysisResult['edges'][number];
+const layerLabels = { entry: '入口层', core: '核心层', foundation: '底层' };
 
 function RelationTable({ edges, byId, search, selected, select }: Pick<Props, 'search' | 'selected' | 'select'> & {
   edges: Edge[]; byId: Map<string, Node>;
@@ -84,8 +85,8 @@ export function Architecture({ result, editor, projectName, selected, select, in
   const doc = editor?.doc;
   const codeSnapshotId = doc?.baseline?.snapshot_id ?? result.binding.source_snapshot_id;
   const modulesById = useMemo(() => new Map(doc?.modules.map(m => [m.id, m])), [doc?.modules]);
-  const model = useMemo(() => architectureMap(result, diagramSearch, columns, doc?.layout.positions),
-    [result, diagramSearch, columns, doc?.layout.positions]);
+  const model = useMemo(() => architectureMap(doc ? { ...result, module_layout: doc.layout } : result, diagramSearch, columns),
+    [result, diagramSearch, columns, doc?.layout]);
   const drag = useRef<{ id: string; pointer: number; clientX: number; clientY: number; x: number; y: number; scale: number; moved: boolean } | null>(null);
   const ignoreClick = useRef(false);
   const draggable = editor?.editMode && !editor.maintenanceBusy;
@@ -111,7 +112,8 @@ export function Architecture({ result, editor, projectName, selected, select, in
     ignoreClick.current = drag.current.moved;
     drag.current = null;
   }
-  const contexts = useMemo(() => new Map(model.nodes.map(node => [node.node_id, componentContext(node, result)])), [model.nodes, result]);
+  const contexts = useMemo(() => new Map(model.nodes.map(node =>
+    [node.node_id, componentContext(node, result, modulesById.get(node.node_id))])), [model.nodes, result, modulesById]);
   const byId = useMemo(() => new Map(model.nodes.map(node => [node.node_id, node])), [model.nodes]);
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
@@ -119,13 +121,15 @@ export function Architecture({ result, editor, projectName, selected, select, in
     return () => observer.disconnect();
   }, []);
 
-  const scale = Math.min(1.15, (width - 4) / model.layoutWidth) * zoom;
+  const scale = Math.max(0.78, Math.min(1.15, (width - 4) / model.layoutWidth)) * zoom;
   const isInDiagram = (id: string) => byId.has(id) || model.edges.some(e => edgeSelection(e.edge_id) === id);
   const focusId = hover && isInDiagram(hover) ? hover : isInDiagram(selected) ? selected : '';
   const focusedNode = byId.get(focusId);
   const activeLinks = model.links.filter(({ edge }) =>
     [edge.source_node_id, edge.target_node_id, edgeSelection(edge.edge_id)].includes(focusId));
   const captions = activeLinks.filter(({ edge, singleEdgeLabel }) => !singleEdgeLabel || focusId === edgeSelection(edge.edge_id));
+  const overflowCount = activeLinks.length - captions.length;
+  const resting = focusOnly ? 'hidden-resting' : model.edges.length > 16 ? 'quiet' : '';
   const activeNodes = new Set([focusId, ...activeLinks.flatMap(({ edge }) => [edge.source_node_id, edge.target_node_id])]);
   const focusLabel = focusedNode ? focusedNode.label + '（' + activeLinks.length + ' 条关联）' : activeLinks[0]?.edge.label;
   const chooseView = (next: typeof view) => { setView(next); setHover(''); };
@@ -161,6 +165,7 @@ export function Architecture({ result, editor, projectName, selected, select, in
           <button aria-pressed={focusOnly} onClick={() => setFocusOnly(true)}>仅聚焦显线</button>
         </div>
         {focusLabel && <span className="architecture-focus-chip"><span>已聚焦：{focusLabel}</span><button onClick={reset}>显示全部</button></span>}
+        {overflowCount > 0 && <span>还有 {overflowCount} 条关联，详见右侧</span>}
       </div>}
     </header>
     {view === 'code' ? <CodeModules key={codeSnapshotId} snapshotId={codeSnapshotId}
@@ -177,8 +182,8 @@ export function Architecture({ result, editor, projectName, selected, select, in
             viewBox={`${model.minX} ${model.minY} ${model.width} ${model.height}`} role="group" aria-label="系统架构图" onClick={event => {
               if ((selected || hover) && !(event.target as Element).closest('[data-component-id], [data-edge-id]')) reset();
             }}>
-            <defs><marker id={marker} markerWidth="6" markerHeight="6" refX="6" refY="3" orient="auto">
-              <path d="M0 0 L6 3 L0 6 Z" fill="context-stroke" />
+            <defs><marker id={marker} markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto">
+              <path d="M0 0 L9 4.5 L0 9 Z" fill="context-stroke" />
             </marker></defs>
             {model.layers.map(layer => <rect key={layer.id} className={'architecture-layer tier-' + layer.id}
               x={layer.x} y={layer.y} width={layer.width} height={layer.height} rx="8"/>)}
@@ -187,11 +192,13 @@ export function Architecture({ result, editor, projectName, selected, select, in
             </rect>)}
             {model.links.map(({ edge, path }) => {
               const id = edgeSelection(edge.edge_id);
-              const state = !focusId ? '' : id === focusId ? 'selected' : edge.source_node_id === focusId ? 'outgoing'
+              const state = !focusId ? resting : id === focusId ? 'selected' : edge.source_node_id === focusId ? 'outgoing'
                 : edge.target_node_id === focusId ? 'incoming' : 'dimmed';
+              const provenance = edge.status === 'source_supported' ? 'confirmed' : edge.status === 'user_clue' ? 'manual' : 'uncertain';
+              const hidden = state === 'hidden-resting' || state === 'dimmed';
               const label = `${byId.get(edge.source_node_id)!.label} → ${byId.get(edge.target_node_id)!.label}：${edge.label}`;
-              return <g key={id} className={`architecture-link ${state}${focusOnly && !focusId ? " hidden-resting" : ""}${edge.status === 'source_supported' ? '' : ' uncertain'}`}
-                data-edge-id={edge.edge_id} role="button" tabIndex={(focusOnly && !focusId) || state === 'dimmed' ? -1 : 0} aria-hidden={(focusOnly && !focusId) || state === 'dimmed' || undefined} aria-label={label} aria-pressed={selected === id}
+              return <g key={id} className={`architecture-link ${provenance} ${state}`}
+                data-edge-id={edge.edge_id} role="button" tabIndex={hidden ? -1 : 0} aria-hidden={hidden || undefined} aria-label={label} aria-pressed={selected === id}
                 onMouseEnter={() => setHover(id)} onMouseLeave={() => setHover('')} onFocus={() => setHover(id)} onBlur={() => setHover('')}
                 onClick={() => select(id)} onKeyDown={event => {
                   if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); select(id); }
@@ -209,10 +216,12 @@ export function Architecture({ result, editor, projectName, selected, select, in
             {model.nodes.map(node => {
               const context = contexts.get(node.node_id)!;
               const module = modulesById.get(node.node_id);
+              const layer = module?.layer ?? model.nodeLayers.get(node.node_id)!;
+              const { crossTier, ...box } = model.boxes.get(node.node_id)!;
               const overlayRole = taskOverlay?.nodes.get(node.node_id);
-              return <foreignObject key={node.node_id} {...model.boxes.get(node.node_id)} data-component-id={node.node_id} data-zoom-anchor
+              return <foreignObject key={node.node_id} {...box} data-component-id={node.node_id} data-zoom-anchor
                 className={focusId && !activeNodes.has(node.node_id) ? 'architecture-node-dimmed' : undefined}>
-                <button className={'architecture-card architecture-node kind-' + node.kind + (draggable ? ' is-draggable' : '') + (module?.implementation_status === 'planned' ? ' is-planned' : '') + (model.hubs.has(node.node_id) ? ' is-hub' : '') + (overlayRole ? ' hud-' + overlayRole : '')} aria-pressed={selected === node.node_id}
+                <button className={'architecture-card architecture-node layer-' + layer + (draggable ? ' is-draggable' : '') + (module?.implementation_status === 'planned' ? ' is-planned' : '') + (model.hubs.has(node.node_id) ? ' is-hub' : '') + (overlayRole ? ' hud-' + overlayRole : '')} aria-pressed={selected === node.node_id}
                   onMouseEnter={() => setHover(node.node_id)} onMouseLeave={() => setHover('')}
                   onFocus={() => setHover(node.node_id)} onBlur={() => setHover('')} onPointerDown={e => startDrag(e, node.node_id)} onPointerMove={moveDrag}
                   onPointerUp={finishDrag} onLostPointerCapture={finishDrag} onPointerCancel={finishDrag}
@@ -220,16 +229,18 @@ export function Architecture({ result, editor, projectName, selected, select, in
                   <span className="architecture-card-header">
                     <span className="architecture-card-icon" aria-hidden="true"><RoleIcon kind={node.kind}/></span>
                     <strong className="architecture-card-title" title={node.label}>{node.label}</strong>
-                    {overlayRole ? <span className={'architecture-hud-tag ' + overlayRole}>{overlayRole === 'direct' ? '直改' : '波及'}</span> : model.hubs.has(node.node_id) && <span className="architecture-hub-badge">核心</span>}
+                    {overlayRole ? <span className={'architecture-hud-badge ' + overlayRole}>{overlayRole === 'direct' ? '直改' : '波及'}</span> : model.hubs.has(node.node_id) && <span className="architecture-hub-badge">核心</span>}
                   </span>
                   <span className="architecture-card-copy">{node.description}</span>
                   <span className="architecture-card-meta">
+                    {crossTier && <span className="layer-badge">归属：{layerLabels[layer]}</span>}
                     {module?.analysis_status && module.analysis_status !== 'current' &&
                       <span className={'analysis-' + module.analysis_status}>
                         {{ failed: '更新失败', needs_review: '待复核', updated: '已更新' }[module.analysis_status]}
                       </span>}
                     {module?.implementation_status === 'planned' && <span className="planned-badge">规划中</span>}
-                    {(module?.origin === 'manual' || module?.origin === 'manual_override') && <span className="manual-badge">人工补充</span>}
+                    {(module?.origin === 'manual' || module?.origin === 'manual_override') &&
+                      <span className="manual-badge">{module.origin === 'manual_override' ? '人工修订' : '人工补充'}</span>}
                     {(module?.implementation_status === 'needs_verification' || module?.origin === 'needs_verification') && <span className="verification-badge">待核实</span>}
                     <span>{model.degrees.get(node.node_id) ?? 0} 关系</span>
                     {context.children.length > 0 ? <span>{context.children.length} 子模块</span> : context.features.length > 0 && <span>{context.features.length} 功能</span>}
@@ -244,7 +255,12 @@ export function Architecture({ result, editor, projectName, selected, select, in
             </foreignObject>)}
           </svg>
         </div>
-        <div className="architecture-legend" aria-label="架构图图例"><span className="legend-blue">● 入口交互</span><span className="legend-green">● 核心控制</span><span className="legend-amber">● 存储底层</span><span>· 点击组件聚焦上下游调用链</span><span className="architecture-zoom-hint">点击右下角缩放比例恢复 100%</span></div>
+        <div className="architecture-legend" aria-label="架构图图例">
+          <span className="legend-blue">● 入口交互</span><span className="legend-green">● 核心控制</span><span className="legend-amber">● 存储底层</span>
+          <span className="legend-line legend-green">绿线 流出</span><span className="legend-line legend-blue">蓝线 流入</span>
+          <span className="legend-line legend-amber">虚线 待核实/推断</span><span className="legend-line legend-manual">点线 人工补充</span>
+          <span>点击组件聚焦上下游调用链</span><span className="architecture-zoom-hint">点击右下角缩放比例恢复 100%</span>
+        </div>
         {!!contexts.get(selected)?.children.length && <button className="architecture-inspect" onClick={() => inspect(selected)}>展开所选组件的内部模块</button>}
       </>}
     <details className="architecture-scope">

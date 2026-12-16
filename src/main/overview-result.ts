@@ -168,6 +168,7 @@ export function overviewPrompt(run:Run,snapshot:Snapshot,context:ReturnType<type
 固定 run_id=${run.binding.run_id}，question_revision_id=${run.binding.question_revision_id}，source_snapshot_id=${snapshot.source_snapshot_id}。${discovery}
 readings 与 features 同级，每个功能项提供一条，node_id 填功能项 id。按本快照规模，优先为约 ${overviewWalkthroughs} 条端到端主线写 steps，实际数量取决于独立入口和已查明的路径。每步写清具体处理，包含 text 和非空 evidence_ids，较长主线写到已确认的结果或停止边界。entry 和 outcome 由源码支撑，未证实处留空，boundary 写查证边界。其余已确认能力全部列入 features，各绑定能证明职责的入口、实现或公共声明锚点；未展开步骤时填 steps: []，仍将该功能锚点直接证明的触发入口或处理结果分别写入 entry 或 outcome。仅有声明时只写声明能证实的接口，不推断实际运行结果。已确认入口实现时，boundary 填「${deferredCatalogReadingBoundary}」。若仅确认声明，boundary 填「${deferredCatalogDeclarationBoundary}」。首轮不逐项追踪完整调用链，不把异步提交写成完成。
 选择有依据的主要系统组件，组件和功能用途各一句话，I/O 每项只写一个短语，summary 两三句话，不重复描述同一事实。ID 在同类对象内唯一，建议组件和功能用 node-*、关系用 call-*、证据用 ev-*；组件与功能共用节点集合。summary={text,evidence_ids}；组件/功能/关系的 description 和引用均须支持本条结论。summary 的每个分句都必须由它自己的 evidence_ids 支持，可复用组件和功能的证据ID；不要只引用页面说明文字或类声明来证明入口已接通。关系需要引用真正的调用/交接处及必要的接收方；构造函数注入runner不等于证明任务实际调用runner。无法提供这些依据时缩小结论，不写成已实现。components 的 inputs/outputs 只写已看到的数据说明，不猜类型或具体值。
+图上标题要简短。组件 label 用 4–12 个汉字概括职责，关系 label 用 4–14 字的动宾短语（如「发布采样结果」），完整说明写入各自的 description。
 ${architectureCoverageInstructions}
 源码明确归属的内部组件可用 parent_id 指向所属组件 id，顶层省略 parent_id。父子归属与协作关系分别查证；逐个检查尚无协作关系的核心组件。
 relations 仅连接 components。${overviewRelationSemantics}每条 description 说明源码能证明的交互与方向。禁止 sync_call、return、control_flow；不能从函数名、await、界面提示或提交返回推导整个业务已完成。没有明确关系依据就省略并记入 unresolved。

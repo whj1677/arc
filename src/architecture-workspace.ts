@@ -65,6 +65,8 @@ export interface ManualExclusion {
   excluded_version: number;
 }
 
+export const CURRENT_AUTO_LAYOUT_VERSION = 2;
+
 export interface ArchitectureLayout {
   positions: Record<string, { x: number; y: number }>;
   manual_positions: string[];
@@ -476,7 +478,8 @@ export function seedArchitectureFromExplanation(params: {
   return structuredClone({
     id: architectureDocId(projectId, branchKey), project_id: projectId, branch_key: branchKey, version: 1,
     source_explanation_id: explanation.result_id, title: '工程架构', summary: result.summary.text, modules, relations,
-    layout: { positions: {}, manual_positions: [] }, exclusions: [], review_items: [], update_status: 'up_to_date',
+    layout: { positions: {}, manual_positions: [], auto_layout_version: CURRENT_AUTO_LAYOUT_VERSION },
+    exclusions: [], review_items: [], update_status: 'up_to_date',
     baseline: snapshot && {
       snapshot_id: snapshot.source_snapshot_id, fingerprint: snapshot.fingerprint, branch: params.branch,
       commit: params.commit ?? snapshot.commit ?? undefined, dirty: params.dirty ?? !!snapshot.dirty,
@@ -558,7 +561,12 @@ export function applyRelationDelete(doc: ArchitectureDocument, relationId: strin
 }
 
 // Local view metadata only; frozen agent results use the original contract.
-export type ArchitectureView = AnalysisResult & { module_layers?: Readonly<Record<string, LayerKind>> };
+export type ArchitectureView = AnalysisResult & {
+  module_layers?: Readonly<Record<string, LayerKind>>;
+  module_layout?: ArchitectureLayout;
+  module_code_links?: Readonly<Record<string, CodeBinding[]>>;
+  snapshot_paths?: readonly string[];
+};
 
 export function architectureDocumentToAnalysisResult(doc: ArchitectureDocument, baseResult?: AnalysisResult,
   options: { includeHidden?: boolean } = {}): ArchitectureView {
@@ -611,8 +619,11 @@ export function architectureDocumentToAnalysisResult(doc: ArchitectureDocument, 
   const edges = relations.map((r): AnalysisResult['edges'][number] => {
     const original = sourceEdges.has(r.id) ? baseEdges.get(r.id) : undefined;
     const statuses = { confirmed: 'source_supported', inferred: 'inferred', manual: 'user_clue', needs_verification: 'unknown' } as const;
-    const manual = r.origin === 'manual' || r.origin === 'manual_override';
-    const status = manual ? 'user_clue' : r.origin === 'needs_verification' || (!original && baseEdges.has(r.id)) ? 'unknown' : statuses[r.status];
+    // A wording change keeps the connection's verification, but never inherits the old claim.
+    const status = r.origin === 'manual' ? 'user_clue'
+      : r.origin === 'manual_override' ? statuses[r.status]
+      : r.origin === 'needs_verification' || (!original && baseEdges.has(r.id)) ? 'unknown' : statuses[r.status];
+    const manual = status === 'user_clue';
     return {
       ...original, edge_id: r.id, source_node_id: r.from, target_node_id: r.to, kind: r.kind, label: r.label,
       status, claim_ids: kept(original?.claim_ids ?? []), evidence_ids: r.evidence.map(e => e.evidence_id),
@@ -644,6 +655,9 @@ export function architectureDocumentToAnalysisResult(doc: ArchitectureDocument, 
     function_walkthroughs: baseResult?.function_walkthroughs?.filter(w => sourceNodes.has(w.entry_node_id)
       && w.steps.every(s => (!s.from_node_id || sourceNodes.has(s.from_node_id)) && sourceNodes.has(s.to_node_id))),
     evidence: [...evidence.values()], module_layers: Object.fromEntries(modules.map(m => [m.id, m.layer])),
+    module_layout: doc.layout, module_code_links: Object.fromEntries(modules.map(m => [m.id, m.code_links])),
+    snapshot_paths: doc.baseline && (!baseResult || doc.baseline.snapshot_id === baseResult.binding.source_snapshot_id)
+      ? Object.keys(doc.baseline.file_hashes) : undefined,
     architecture: { node_ids: [...moduleIds], edge_ids: relations.map(r => r.id) },
   };
 }

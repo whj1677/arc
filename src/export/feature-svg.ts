@@ -1,7 +1,7 @@
 import type { AnalysisResult, Explanation, ReadingGuide, Snapshot } from '../shared';
 import { savedReadingGuide } from '../feature-graph-guide';
 import { flowLayout, flowSize } from '../ui/flow-layout';
-import { functionCallMap, callLabelWidth } from '../ui/function-call-map';
+import { functionCallMap, callLabelWidth, callLabelHeight } from '../ui/function-call-map';
 import { functionSequence } from '../ui/function-sequence-model';
 import { readingCollaboration, readingFailureLinks } from '../ui/reading-diagram-model';
 import { arrowColors, escapeXml, finishDiagram, svgText, wrapSvgLines } from './svg-common';
@@ -40,7 +40,7 @@ type Paragraph = { text: string; size?: number; color?: string; bold?: boolean; 
 function copy(width: number, paragraphs: Paragraph[]) {
   let y = 0;
   const text = paragraphs.filter(p => p.text).map(({ text, size = 14, color = '#334155', bold, mono }) => {
-    const lines = wrapSvgLines(text, width, size);
+    const lines = wrapSvgLines(text, width, size, mono);
     const lineHeight = Math.ceil(size * 1.48);
     const run = svgText(lines, 0, y + size, size, { lineHeight, color, weight: bold ? 600 : 400, mono });
     y += lines.length * lineHeight + 4;
@@ -226,21 +226,41 @@ function callMap(result: AnalysisResult, pathId: string): Drawing {
   });
   const groups = m.fileGroups.map(g => ({ b: g.bounds, label: copy(g.bounds.w - 28,
     [code((g.path ?? '定义与声明文件待确认') + ` · ${g.nodes.length} 个函数`)]) }));
-  // Keep the model's file groups, channels and recursive curves. Stretch
-  // coordinates (not glyphs or arrowheads) to reserve room for the longest copy.
-  const sy = Math.max(1, ...nodes.map(n => n.c.height / n.b.h),
-    ...labels.map(l => l.c.height / 62), ...groups.map(g => g.label.height / 27));
-  const bands = groups.map(({ b, label }) => rect(b.x, b.y * sy, b.w, b.h * sy, '#edf6f4') +
-    move(b.x + 14, (b.y + 6) * sy, label.text)).join('');
+  // Insert extra space around each row's center only. Keep shorter cards at
+  // their own height and route arrows through their translated centers.
+  const growth = new Map<number, number>();
+  function reserve(center: number, extra: number) {
+    if (extra > 0) growth.set(center, Math.max(extra, growth.get(center) ?? 0));
+  }
+  for (const { b, c } of nodes) reserve(b.y + b.h / 2, c.height - b.h);
+  for (const { route, c } of labels) reserve(route.labelY, c.height - callLabelHeight(false));
+  for (const { b, label } of groups) reserve(b.y + 20, label.height - 27);
+  function rowY(y: number) {
+    let offset = 0;
+    for (const [center, extra] of growth) offset += y > center ? extra : y === center ? extra / 2 : 0;
+    return y + offset;
+  }
+  const bands = groups.map(({ b, label }) => rect(b.x, rowY(b.y), b.w, rowY(b.y + b.h) - rowY(b.y), '#edf6f4') +
+    move(b.x + 14, rowY(b.y) + 6, label.text)).join('');
+  const tops = new Map<string, number>();
+  const cards = nodes.map(({ id, b, c }) => {
+    const height = Math.max(b.h, c.height), top = rowY(b.y + b.h / 2) - height / 2;
+    tops.set(id, top);
+    return `<g data-function-node="${escapeXml(id)}">${c.draw(b.x, top, height)}</g>`;
+  }).join('');
   const edges = labels.map(({ route, link }) => {
     // functionCallMap emits absolute M/C/S coordinates in x,y pairs.
-    const d = route.d.replace(/(-?[\d.]+)[ ,]+(-?[\d.]+)/g, (_, x: string, y: string) => `${x} ${Number(y) * sy}`);
+    const d = route.d.replace(/(-?[\d.]+)[ ,]+(-?[\d.]+)/g, (_, x: string, y: string) => {
+      if (link.from !== link.to) return `${x} ${rowY(Number(y))}`;
+      // Keep a recursive loop's apex at its label and its ports on the card.
+      const top = tops.get(link.from)!, dy = Number(y) - m.boxes.get(link.from)!.y;
+      return `${x} ${top + (dy < -4 ? (rowY(route.labelY) - top) * 4 / 3 : dy)}`;
+    });
     return arrow(d, link.status !== 'source_supported' ? 'uncertain' : link.kind === 'call' ? 'default' : 'external',
       link.status !== 'source_supported' || link.kind !== 'call', link.id);
   }).join('');
-  const pills = labels.map(({ c, route }) => c.draw(route.labelX, route.labelY * sy - c.height / 2)).join('');
-  const cards = nodes.map(({ id, b, c }) => `<g data-function-node="${escapeXml(id)}">${c.draw(b.x, b.y * sy, b.h * sy)}</g>`).join('');
-  return { body: bands + edges + pills + cards, width: m.width, height: m.height * sy, nodeCount: nodes.length,
+  const pills = labels.map(({ c, route }) => c.draw(route.labelX, rowY(route.labelY) - c.height / 2)).join('');
+  return { body: bands + edges + cards + pills, width: m.width, height: rowY(m.height), nodeCount: nodes.length,
     edgeCount: labels.length, legend: '文件框内为已定位函数，箭头表示调用，回环表示递归，虚线表示待核实或异步交接' };
 }
 
@@ -325,7 +345,8 @@ export function renderFeatureDataflowSvg(params: FeatureExportParams) {
   const scope = [params.featureName, params.scenarioTitle, path?.label, `${nodeCount} 个节点 · ${edgeCount} 条连接`].filter(Boolean).join(' / ');
   return finishDiagram({ diagramTitle: featureViewNames[view], projectName: params.projectName, scopeLabel: scope,
     versionLabel: '走读版本 ' + explanation.result_id, baselineLabel: [snapshotId, snapshot?.commit, snapshot?.fingerprint].filter(Boolean).join(' · '),
-    statusLabel: explanation.source_status + (explanation.source_status === 'needs_review' ? ' · 待复核' : ''),
+    statusLabel: explanation.source_status === 'current' ? '当前快照可核对' :
+      explanation.source_status === 'needs_review' ? '来源待复核' : '待核查',
     exportedAt: params.exportedAt ?? explanation.created_at }, body,
   { x: 0, y: 0, width, height }, { nodeCount, edgeCount, externalBoundaryCount: 0 }, legend);
 }

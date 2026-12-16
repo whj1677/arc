@@ -1,7 +1,7 @@
 import type { Explanation, Feature, Project, Snapshot } from '../shared';
 import { isDeepStrictEqual } from 'node:util';
 import {
-  architectureDocId, architectureUpdateStatus, buildModuleExclusionSignature, buildRelationExclusionSignature,
+  CURRENT_AUTO_LAYOUT_VERSION, architectureDocId, architectureUpdateStatus, buildModuleExclusionSignature, buildRelationExclusionSignature,
   normalizeBranchKey, seedArchitectureFromExplanation, validateArchitectureDocument,
   moduleReferencePaths, type ModuleReferencePaths, type ArchitectureDocument, type ArchitectureModule, type CodeBaseline, type ModuleDeleteImpact,
 } from '../architecture-workspace';
@@ -74,7 +74,7 @@ export class ArchitectureWorkspaceService {
       const at = now();
       const draft: ArchitectureDocument = {
         id: docId, project_id: projectId, branch_key: branchKey, version: 0, title: project.name, summary: '',
-        modules: [], relations: [], layout: { positions: {}, manual_positions: [] },
+        modules: [], relations: [], layout: { positions: {}, manual_positions: [], auto_layout_version: CURRENT_AUTO_LAYOUT_VERSION },
         exclusions: [], review_items: [], update_status: 'up_to_date', created_at: at, updated_at: at,
       };
       return draft;

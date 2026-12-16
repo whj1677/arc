@@ -13,3 +13,27 @@ test('historical explanations without order stay valid without manufacturing a t
 test('rejects unrelated and non-function entries and steps',()=>{for(const id of ['other-result','business']){const r=fixture() as any;r.function_walkthroughs[0].entry_node_id=id;r.function_walkthroughs[0].steps[1].to_node_id=id;assert.ok(validateFunctionWalkthroughs(r).some(e=>e.includes('不是本结果的函数')));assert.ok(validateFunctionWalkthroughs(r).some(e=>e.includes('非函数节点')));}});
 test('cannot replace a direct call with an unproved asynchronous dispatch',()=>{const r=fixture() as any;r.function_walkthroughs[0].steps[1].kind='dispatch';assert.ok(validateFunctionWalkthroughs(r).some(e=>e.includes('缺少对应来源关系')));});
 test('return before call, missing evidence and work disguised as a cross-function hop are rejected',()=>{const r=fixture() as any;const p=r.function_walkthroughs[0];[p.steps[1],p.steps[2]]=[p.steps[2],p.steps[1]];p.steps[2].kind='work';p.steps[2].evidence_ids=['from-another-version'];const errors=validateFunctionWalkthroughs(r);assert.ok(errors.some(e=>e.includes('返回步骤缺少先前调用')));assert.ok(errors.some(e=>e.includes('缺少本结果依据')));assert.ok(errors.some(e=>e.includes('函数内部处理不能冒充跨函数调用')));});
+
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {FunctionChain,FunctionStepDetail} from '../src/ui/FunctionChain';
+import {selectedCallStep,callStepKey} from '../src/ui/function-sequence-model';
+
+test('timeline names the action, leaves the entry lifeline clear and links the exact business step',()=>{
+  const data=fixture(),path=data.function_walkthroughs![0];
+  const steps=[...path.steps,{...path.steps[1],id:'retry',text:'重新提交文档'}];
+  const result={...data,evidence:[{evidence_id:'ev',path:'save.ts'}],nodes:data.nodes.map(n=>({...n,label:'处理请求',function_details:{symbol:n.node_id}})),
+    function_walkthroughs:[{...path,steps}],reading_guide:{paths:[{id:path.id,step_ids:steps.map(s=>s.id)}],
+      steps:steps.map(s=>({id:s.id,title:s.text,node_ids:[s.to_node_id]}))}} as unknown as AnalysisResult;
+  const props={result,select:()=>{},evidence:()=>{}};
+  const html=renderToStaticMarkup(React.createElement(FunctionChain,{...props,pathId:'save',mode:'time',selected:'',search:'',zoom:1,onPath:()=>{}}));
+  assert.match(html,/<strong>处理请求<\/strong><code[^>]*>entry<\/code>/);
+  assert.match(html,/<span title="进入">进入<\/span>/);
+  assert.match(html,/<span title="返回">返回<\/span>/);
+  const lifeline=html.match(/class="fn-lifeline" x1="(\d+)"/)!;
+  const label=html.match(/data-call-step="start".*?<foreignObject x="(\d+)" y="\d+" width="(\d+)"/)!;
+  assert.ok(Number(label[1])+Number(label[2])<Number(lifeline[1]));
+  const selection=selectedCallStep(result,callStepKey('save','retry'))!;
+  const detail=renderToStaticMarkup(React.createElement(FunctionStepDetail,{...props,selection,onOpenBusinessStep:()=>{}}));
+  assert.match(detail,/<button title="重新提交文档">所属业务步骤 →<\/button>/);
+});

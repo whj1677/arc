@@ -1,13 +1,35 @@
 import React from 'react';
 import type {AnalysisResult,ReadingGuide,SourceEvidence} from '../shared';
+import {guideStepLinks} from '../feature-graph-guide';
 import {guideItemTitle,guidePathForStep,hasCollaborationRoles,readingObjectDetail} from './feature-reading-model';
 import {timelineModel} from './timeline-model';
 import {BusinessDiagram,CollaborationDiagram,FilesDiagram} from './ReadingDiagrams';
 import {claimNames} from './Graph';
 import {SourceEditorActions} from './SourceEditorActions';
 
-type Props={result:AnalysisResult;guide:ReadingGuide;view:string;pathId:string;selected:string;focus:string;search:string;zoom:number;onPath:(id:string)=>void;onSelect:(key:string)=>void;onNavigate:(view:string,focus?:string)=>void;onStep:(id:string)=>void;onExport?:()=>void};
-export function FeatureReading({result,guide:g,view,pathId,selected,focus,search,zoom,onPath,onSelect,onNavigate,onStep,onExport}:Props){
+type FunctionLinks = {
+  onOpenFunctionCalls?: (target: string) => void;
+  onOpenFunctionSequence?: (target: string) => void;
+};
+
+function StepLinks({ result, guide, selected, onOpenFunctionCalls, onOpenFunctionSequence }: FunctionLinks & {
+  result: AnalysisResult; guide: ReadingGuide; selected: string;
+}) {
+  if (!onOpenFunctionCalls && !onOpenFunctionSequence) return null;
+  const step = guide.steps.find(s => selected === 'step:' + s.id);
+  if (!step) return null;
+  const link = guideStepLinks(result, guide).get(step.id);
+  const node = link?.to_node_id ?? step.node_ids.find(id => result.nodes.some(n => n.node_id === id && n.kind === 'function'));
+  if (!node) return null;
+  const call = link && ['call', 'callback', 'dispatch'].includes(link.kind) ? link.step_key : node;
+  return <nav className="fr-step-links" aria-label="对应函数">
+    {onOpenFunctionCalls && <button onClick={() => onOpenFunctionCalls(call)}>查看对应函数调用链 →</button>}
+    {onOpenFunctionSequence && <button onClick={() => onOpenFunctionSequence(link?.step_key ?? node)}>在调用时间图中定位 →</button>}
+  </nav>;
+}
+
+type Props=FunctionLinks & {result:AnalysisResult;guide:ReadingGuide;view:string;pathId:string;selected:string;focus:string;search:string;zoom:number;onPath:(id:string)=>void;onSelect:(key:string)=>void;onNavigate:(view:string,focus?:string)=>void;onStep:(id:string)=>void;onExport?:()=>void};
+export function FeatureReading({result,guide:g,view,pathId,selected,focus,search,zoom,onPath,onSelect,onNavigate,onStep,onExport,...links}:Props){
   const path=g.paths.find(p=>p.id===pathId)||g.paths[0];
   if(!path)return <p className="fr-empty">这份分析尚未提供可阅读的路径。</p>;
   const ordered=!!result.reading_guide||timelineModel(result).ordered,query=search.trim().toLowerCase();
@@ -19,22 +41,23 @@ export function FeatureReading({result,guide:g,view,pathId,selected,focus,search
       ? <nav className="architecture-view-switch" aria-label="选择业务入口">{g.paths.map(p=><button key={p.id} aria-pressed={path.id===p.id} onClick={()=>onPath(p.id)} title={p.entry}>{p.label}</button>)}</nav>
       : <strong>{path.label}</strong>}{onExport && <button onClick={onExport}>导出图表</button>}</div>
     {(focus.startsWith('step:')||hasCollaborationRoles(result))&&!!guideItemTitle(g,focus)&&<div className="fr-context"><span>接着阅读：{guideItemTitle(g,focus)}</span><button onClick={()=>focus.startsWith('step:')?onStep(focus.slice(5)):onNavigate('collaboration',focus)}>返回{focus.startsWith('step:')?'这个步骤':'这项协作'} ↗</button></div>}
-    <div className="fr-heading"><h2>{view==='timeline'?'处理过程':view==='collaboration'?'参与方与交接':'文件分工'}</h2><span>{view==='timeline'?(ordered?'按执行顺序':'先后关系未确认'):view==='collaboration'?'箭头表示交接方向':'本功能引用的源码'}</span></div>
+    <div className="fr-heading"><h2>{view==='timeline'?'处理过程':view==='collaboration'?'参与方与交接':'文件分工'}</h2><span>{view==='timeline'?(ordered?'按源码静态顺序（非运行时记录）':'先后关系未确认'):view==='collaboration'?'箭头表示交接方向':'本功能引用的源码'}</span></div>
     <p className="fr-entry-caption">{path.entry}</p>
-    {view==='timeline'&&<BusinessDiagram {...common} result={result} ordered={ordered} zoom={zoom}/>}
+    {view==='timeline'&&<BusinessDiagram {...common} result={result} ordered={ordered} zoom={zoom}
+      selectedStepActions={<StepLinks {...links} result={result} guide={g} selected={selected}/>}/>}
     {view==='collaboration'&&<CollaborationDiagram {...common}/>}
     {view==='files'&&<>{query&&<p className="muted">本功能内匹配到 {visibleFiles.length} 个文件</p>}<FilesDiagram files={primary} label={path.label} selected={selected} onSelect={onSelect}/>{other.length>0&&<details className="fr-other-files" key={result.result_id+path.id+!!query} open={query?true:undefined}><summary>本功能其他入口引用 · {other.length} 个文件</summary><FilesDiagram files={other} label="本功能其他入口" selected={selected} onSelect={onSelect}/></details>}</>}
     <details className="fr-coverage"><summary>路径边界与尚未确认的内容</summary><p>{path.intro}</p>{path.boundary&&<p>{path.boundary}</p>}<p>{result.summary.text}</p>{result.coverage.unresolved_scope.map((text,i)=><p key={i}>{text}</p>)}</details>
   </section>;
 }
 
-type DetailProps = {
+type DetailProps = FunctionLinks & {
   guide: ReadingGuide; result: AnalysisResult; selected: string; view: string; pathId?: string;
   onFile: (path: string) => void; onStep: (id: string) => void; onEdge?: (id: string) => void;
   onEvidence: (e: SourceEvidence) => void; askHere?: () => void;
 };
 
-export function FeatureReadingDetail({ guide, result, selected, view, pathId, onFile, onStep, onEdge, onEvidence, askHere }: DetailProps) {
+export function FeatureReadingDetail({ guide, result, selected, view, pathId, onFile, onStep, onEdge, onEvidence, askHere, ...links }: DetailProps) {
   const detail = readingObjectDetail(result, guide, selected, pathId);
   if (!detail) return <div className="fr-detail">
     <h2>{view === 'timeline' ? '步骤详情' : view === 'collaboration' ? '协作详情' : '文件详情'}</h2>
@@ -51,6 +74,7 @@ export function FeatureReadingDetail({ guide, result, selected, view, pathId, on
   return <div className="fr-detail" key={selected}>
     <span className="eyebrow">{isStep ? '当前选中步骤' : isFile ? '当前选中文件' : isRole ? '当前选中模块' : '当前选中交接'}</span>
     <h2>{guideItemTitle(guide, selected)}</h2>
+    {isStep && <StepLinks {...links} result={result} guide={guide} selected={selected}/>}
     {isFile && <p className="fr-file-path">{item.path}</p>}
     {intro.trim() && <p>{intro}</p>}
     {conditions.length > 0 && <section>
@@ -115,7 +139,7 @@ export function FeatureReadingDetail({ guide, result, selected, view, pathId, on
         source_snapshot_id: primaryEvidence.source_snapshot_id, path: primaryEvidence.path, line: primaryEvidence.line_start,
       }} />
     </section>}
-    {'detail' in item && item.detail.trim() && <details className="fr-detail-more">
+    {'detail' in item && item.detail.trim() && !conditions.some(c => c.text === item.detail) && <details className="fr-detail-more">
       <summary>完整说明</summary><p className="fr-detail-copy">{item.detail}</p>
     </details>}
     {(moreEvidence.length > 0 || files.length > 0) && <details className="fr-detail-more">

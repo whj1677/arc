@@ -1,5 +1,6 @@
 import type { AnalysisResult } from '../shared';
-import { architectureDocumentToAnalysisResult, architectureTopology, type ArchitectureDocument, type ArchitectureLayout, type ArchitectureView } from '../architecture-workspace';
+import { architectureDocumentToAnalysisResult, architectureTopology, CURRENT_AUTO_LAYOUT_VERSION,
+  type ArchitectureDocument, type ArchitectureLayout, type ArchitectureView } from '../architecture-workspace';
 import { cubicPoint, overlaps, type Point, type Rect } from './flow-layout';
 
 type Node = AnalysisResult['nodes'][number];
@@ -10,7 +11,8 @@ const tierNames: Record<Tier, string> = {
   infrastructure: '存储、队列与底层支撑',
 };
 const tierOrder = Object.keys(tierNames) as Tier[];
-const cardWidth = 204, cardHeight = 82, pitch = 224, inset = 16;
+const cardWidth = 224, cardHeight = 96, pitch = 248, inset = 16;
+const titleHeight = 32, arcSpace = 22, header = titleHeight + 10 + arcSpace;
 
 export function architectureColumns(width: number) {
   return width >= 1200 ? 6 : Math.max(2, Math.min(5, Math.floor((width - inset * 2) / pitch)));
@@ -27,13 +29,19 @@ function verticalCurve(from: Point, to: Point, middle = (from.y + to.y) / 2) {
 
 export function computeAutoLayoutPositions(doc: ArchitectureDocument, width: number): ArchitectureLayout['positions'] {
   const view = architectureDocumentToAnalysisResult(doc, undefined, { includeHidden: true });
-  const { boxes } = architectureMap(view, '', architectureColumns(width));
+  const { boxes } = architectureMap(view, '', architectureColumns(width), {});
   return Object.fromEntries([...boxes].map(([id, { x, y }]) => [id, { x, y }]));
+}
+
+function legacyLayout(layout: ArchitectureLayout) {
+  return (layout.auto_layout_version ?? 1) < CURRENT_AUTO_LAYOUT_VERSION;
 }
 
 export function moveArchitectureModule(doc: ArchitectureDocument, id: string, point: Point): ArchitectureDocument {
   const { positions, manual_positions } = doc.layout;
-  return { ...doc, layout: { ...doc.layout, positions: { ...positions, [id]: point },
+  const retained = legacyLayout(doc.layout)
+    ? Object.fromEntries(Object.entries(positions).filter(([key]) => manual_positions.includes(key))) : positions;
+  return { ...doc, layout: { ...doc.layout, auto_layout_version: CURRENT_AUTO_LAYOUT_VERSION, positions: { ...retained, [id]: point },
     manual_positions: manual_positions.includes(id) ? manual_positions : [...manual_positions, id] } };
 }
 
@@ -66,9 +74,12 @@ export function architectureMapScope(result: ArchitectureView, search = '') {
 }
 
 export function architectureMap(input: ArchitectureView | ArchitectureDocument, search = '', maxColumns = 6,
-  positions: ArchitectureLayout['positions'] = 'modules' in input ? input.layout.positions : {},
-  measureHeight?: (id: string, width: number) => number) {
+  positions?: ArchitectureLayout['positions'], measureHeight?: (id: string, width: number) => number) {
   const result = 'modules' in input ? architectureDocumentToAnalysisResult(input) : input;
+  const layout = result.module_layout;
+  const saved = positions ?? layout?.positions ?? {};
+  const manual = new Set(layout?.manual_positions);
+  const reflow = !!measureHeight || (layout && legacyLayout(layout));
   const { all, relations, nodes, edges } = architectureMapScope(result, search);
   const { rootOf, incoming, outgoing, layers: defaultLayers } = architectureTopology(all, relations);
   const degrees = new Map<string, number>();
@@ -78,12 +89,13 @@ export function architectureMap(input: ArchitectureView | ArchitectureDocument, 
 
   const tiers: Record<Tier, Node[]> = { boundary: [], core: [], infrastructure: [] };
   const children = new Map<string, Node[]>();
+  const nodeLayers = new Map(nodes.map(({ node_id }) => [node_id, result.module_layers?.[node_id] ?? defaultLayers.get(node_id)!]));
   for (const node of nodes) {
-    if (rootOf.get(node.node_id) !== node.node_id && result.module_layers?.[node.parent_node_id!] === result.module_layers?.[node.node_id]) {
+    const layer = nodeLayers.get(node.node_id)!;
+    if (rootOf.get(node.node_id) !== node.node_id && nodeLayers.get(node.parent_node_id!) === layer) {
       append(children, node.parent_node_id!, node);
       continue;
     }
-    const layer = result.module_layers?.[node.node_id] ?? defaultLayers.get(node.node_id)!;
     const tier: Tier = layer === 'entry' ? 'boundary' : layer === 'foundation' ? 'infrastructure' : 'core';
     tiers[tier].push(node);
   }
@@ -135,9 +147,9 @@ export function architectureMap(input: ArchitectureView | ArchitectureDocument, 
   }
 
   const layoutWidth = inset * 2 + (columns - 1) * pitch + cardWidth;
-  const boxes = new Map<string, Rect>();
+  const boxes = new Map<string, Rect & { crossTier?: boolean }>();
   const boundaries: (Rect & { id: string })[] = [];
-  const layers: (Rect & { id: Tier; title: string; roots: string[] })[] = [];
+  let layers: (Rect & { id: Tier; title: string; roots: string[] })[] = [];
   function place(node: Node, x: number, y: number, depth: number): number {
     const indent = Math.min(depth, 4) * 8;
     const width = cardWidth - indent * 2;
@@ -162,13 +174,13 @@ export function architectureMap(input: ArchitectureView | ArchitectureDocument, 
     });
     if (!roots.length) continue;
     const top = height;
-    height += 42;
+    height += header;
     const rowCount = Math.ceil(roots.length / columns);
     for (let row = 0; row < rowCount; row++) {
       const floor = Math.max(...roots.filter(n => slots.get(n.node_id)!.row === row)
         .map(n => place(n, inset + slots.get(n.node_id)!.col * pitch, height, 0)));
       aisleYs.push(height - 14, floor + 14);
-      height = floor + (row + 1 === rowCount ? 18 : 32);
+      height = floor + (row + 1 === rowCount ? arcSpace : 40);
     }
     layers.push({ id: tier, title: tierNames[tier], roots: roots.map(n => n.node_id), x: 4, y: top, width: layoutWidth - 8, height: height - top });
     height += 60;
@@ -177,27 +189,45 @@ export function architectureMap(input: ArchitectureView | ArchitectureDocument, 
   if (layers.length) height -= 52; // Keep the generous corridors between bands, not below the last one.
 
   let minX = 0, minY = 0, right = layoutWidth;
-  const placed = new Map<string, Rect>();
-  const manual = measureHeight && 'modules' in input ? new Set(input.layout.manual_positions) : undefined;
-  for (const [id, box] of boxes) {
-    if (Object.hasOwn(positions, id)) {
-      Object.assign(box, positions[id]);
-      if (!manual || manual.has(id)) placed.set(id, box);
-    }
-  }
-  if (placed.size || (manual && Object.keys(positions).length)) {
-    // The interactive map anchors every saved position. Expanded export cards keep
-    // dragged coordinates and move automatically positioned neighbors only on collision.
-    for (const [id, box] of boxes) {
-      if (!placed.has(id)) {
-        while ([...placed.values()].some(other => overlaps(box, other, 4))) box.x += pitch;
-        placed.set(id, box);
-      }
+  if (Object.keys(saved).length) {
+    const ordered = [...boxes].sort(([a], [b]) => Number(manual.has(b)) - Number(manual.has(a)));
+    const groups = layers.map(layer => ordered.filter(([id]) => nodeLayers.get(id) === nodeLayers.get(layer.roots[0])));
+    // A saved grid can have a different row count after filtering or resizing.
+    // Only automatic members determine band heights. Reflow if a changed layer
+    // assignment would put two of those bands on top of each other.
+    const bands = layers.map((layer, index) => {
+      const rows = groups[index].filter(([id]) => !manual.has(id)).map(([id, box]) => saved[id]?.y ?? box.y);
+      if (reflow || !rows.length) return layer;
+      const y = Math.min(...rows) - header;
+      return { ...layer, y, height: Math.max(...rows) + cardHeight + arcSpace - y };
+    });
+    const restoreGrid = !reflow && bands.every((band, i) => !i || bands[i - 1].y + bands[i - 1].height < band.y);
+    if (restoreGrid) layers = bands;
+    // Keep dragged coordinates first. A measured export and a legacy layout
+    // must use the new row heights and pitch for every automatic card.
+    const placed: Rect[] = [];
+    for (const [id, box] of ordered) {
+      if ((restoreGrid || manual.has(id)) && Object.hasOwn(saved, id)) Object.assign(box, saved[id]);
+      while (placed.some(other => overlaps(box, other, 4))) box.x += pitch;
+      placed.push(box);
       right = Math.max(right, box.x + box.width + inset);
       height = Math.max(height, box.y + box.height + 32);
       minX = Math.min(minX, box.x - inset);
       minY = Math.min(minY, box.y - 32);
       aisleYs.push(box.y - 14, box.y + box.height + 14);
+    }
+    for (const [i, layer] of layers.entries()) {
+      minY = Math.min(minY, layer.y - 8);
+      height = Math.max(height, layer.y + layer.height + 8);
+      for (const [id, box] of groups[i]) {
+        if (manual.has(id) && (box.y < layer.y || box.y + box.height > layer.y + layer.height)) {
+          box.crossTier = true;
+          continue;
+        }
+        const end = Math.max(layer.x + layer.width, box.x + box.width + 12);
+        layer.x = Math.min(layer.x, box.x - 12);
+        layer.width = end - layer.x;
+      }
     }
     // Rebuild group outlines bottom-up, including descendants moved by hand.
     const outlines = new Map<string, Rect>();
@@ -224,24 +254,34 @@ export function architectureMap(input: ArchitectureView | ArchitectureDocument, 
     return point;
   }
   const directions = new Set(edges.map(e => JSON.stringify([e.source_node_id, e.target_node_id])));
+  const obstacles = [...boxes.values()];
+  const aisles = new Map<string, { span: number; edgeId: string }[]>();
   const endpoints = edges.map(edge => {
     const a = boxes.get(edge.source_node_id)!, b = boxes.get(edge.target_node_id)!;
     const adjacent = a.y === b.y && Math.abs(a.x - b.x) === pitch;
-    const beneath = a.y < b.y;
-    const sourceSide = adjacent ? (a.x < b.x ? 'right' : 'left') : beneath || (a.y === b.y && a.x > b.x) ? 'bottom' : 'top';
-    const targetSide = adjacent ? (a.x < b.x ? 'left' : 'right') : a.y === b.y ? sourceSide : beneath ? 'top' : 'bottom';
+    // A return arc can pass below a uniform row, but tall export cards may
+    // obstruct it. The upper aisle is clear even when card heights differ.
+    const below = a.y === b.y && !adjacent && a.x > b.x && a.height === b.height &&
+      !obstacles.some(r => r.x > b.x && r.x < a.x && r.y === a.y && r.height > a.height);
+    const sourceSide = adjacent ? (a.x < b.x ? 'right' : 'left') : a.y < b.y || below ? 'bottom' : 'top';
+    const targetSide = adjacent ? (a.x < b.x ? 'left' : 'right') : a.y === b.y ? sourceSide : a.y < b.y ? 'top' : 'bottom';
+    if (a.y === b.y && !adjacent) append(aisles, a.y + ':' + sourceSide, { span: Math.abs(a.x - b.x), edgeId: edge.edge_id });
     return { edge, a, b, adjacent, start: port(edge.source_node_id, sourceSide, b), end: port(edge.target_node_id, targetSide, a) };
   });
+  const arcOffsets = new Map<string, number>();
+  for (const row of aisles.values()) {
+    row.sort((a, b) => a.span - b.span).forEach(({ edgeId }, i) =>
+      arcOffsets.set(edgeId, 10 + (arcSpace - 10) * (i + 1) / row.length));
+  }
   for (const [key, group] of portGroups) {
     const split = key.lastIndexOf(':'), box = boxes.get(key.slice(0, split))!, side = key.slice(split + 1);
     group.sort((a, b) => a.rank - b.rank).forEach(({ point }, i) => {
       const fraction = (i + 1) / (group.length + 1);
       if (side === 'top' || side === 'bottom') point.x += Math.round(12 + (box.width - 24) * fraction);
-      else point.y += box.height - Math.round(5 + 14 * fraction);
+      else point.y += box.height / 2 + Math.round((fraction - 0.5) * 32);
     });
   }
 
-  const obstacles = [...boxes.values()];
   const fixedLabels: Rect[] = [...obstacles, ...layers.map(l => ({ x: l.x + 8, y: l.y + 5, width: l.title.length * 16 + 50, height: 27 }))];
   const captions = new Map<string, Rect[]>();
   const links = endpoints.map(({ edge, a, b, adjacent, start, end }) => {
@@ -252,7 +292,7 @@ export function architectureMap(input: ArchitectureView | ArchitectureDocument, 
       const bend = reciprocal ? Math.sign(end.x - start.x) * 14 : 0;
       curves = [[start, { x: middle, y: start.y + bend }, { x: middle, y: end.y + bend }, end]];
     } else if (a.y === b.y) {
-      const aisle = start.y + (a.x <= b.x ? -21 : 21);
+      const aisle = start.y + (start.y === a.y ? -1 : 1) * arcOffsets.get(edge.edge_id)!;
       curves = [verticalCurve(start, end, aisle)];
     } else {
       curves = [verticalCurve(start, end)];
@@ -314,5 +354,5 @@ export function architectureMap(input: ArchitectureView | ArchitectureDocument, 
     }
     return { edge, path, curves, labelPos, labelWidth, labelAnchor, singleEdgeLabel };
   });
-  return { nodes, edges, degrees, hubs, boxes, boundaries, layers, links, width, height: height - minY, minX, minY, layoutWidth };
+  return { nodes, nodeLayers, edges, degrees, hubs, boxes, boundaries, layers, links, width, height: height - minY, minX, minY, layoutWidth };
 }

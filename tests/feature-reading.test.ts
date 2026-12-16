@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import Ajv2020 from 'ajv/dist/2020';
-import {featureReadingModel,featureReadingPosition,featureViewPosition,featurePathPosition,functionPathPosition,featureViews,guideItem,guidePathForStep} from '../src/ui/feature-reading-model';
+import {featureReadingModel,featureReadingPosition,featureViewPosition,featurePathPosition,functionPathPosition,featureViews,guideItem,guidePathForStep,readingObjectDetail} from '../src/ui/feature-reading-model';
+import {featureGraphReadingGuide} from '../src/feature-graph-guide';
 import {FeatureReading,FeatureReadingDetail} from '../src/ui/FeatureReading';
 import {validateReadingGuide} from '../src/main/reading-guide-validation';
 import {normalizeTransport,schema} from '../src/main/validation';
@@ -49,6 +50,39 @@ test('a selected cross-file step includes the receiver file when only the callsi
  }));
  assert.ok(detail.includes('store/save.ts'));
  assert.ok(detail.includes(ev.path));
+});
+
+test('first save and retry retain separate inputs, conditions, gaps and evidence across a shared definition',()=>{
+ const nodes=['submit','save'].map(symbol=>({...node,node_id:symbol,evidence_ids:[symbol],function_details:{
+   symbol,signature:null,definition_evidence_id:symbol,parameter_io_ids:null,return_io_ids:null,
+ }}));
+ const steps=['first','retry'].map((id,i)=>({id,kind:'call' as const,from_node_id:'submit',to_node_id:'save',
+   text:i?'重试保存':'提交保存',input:i?'修正稿':'初稿',output:i?'重试结果':'首次结果',
+   condition:i?'上次保存失败':'首次提交',evidence_ids:['save',id]}));
+ const walk={id:'path',label:'保存',entry_node_id:'submit',trigger:'点击保存',boundary:'',steps,evidence_ids:['save','first','retry']};
+ const evidence=['submit','save','first','retry'].map((id,i)=>({...ev,evidence_id:id,path:id==='save'?'save.ts':'submit.ts',
+   role:i<2?'definition' as const:'callsite' as const}));
+ const edges=steps.map(s=>({...base.edges[0],edge_id:s.id,source_node_id:'submit',target_node_id:'save',evidence_ids:s.evidence_ids}));
+ const gaps=[{...base.gaps[0],related_node_ids:['submit']},{...base.gaps[0],related_node_ids:['save'],related_edge_ids:['retry']}];
+ const graph={...base,nodes,evidence,edges,gaps,claims:[],function_walkthroughs:[walk]};
+ const guide=featureGraphReadingGuide(graph,[walk],['完成保存']);
+ const result={...graph,reading_guide:guide};
+ assert.deepEqual(guide.handoffs.map(h=>h.evidence_ids),steps.map(s=>s.evidence_ids));
+ for(const [i,step] of steps.entries()){
+   const selected='step:'+guide.steps[i].id;
+   const detail=readingObjectDetail(result,guide,selected)!;
+   assert.deepEqual(detail.conditions.map(c=>c.text),[step.condition]);
+   assert.deepEqual(detail.reads,[step.input]);
+   assert.deepEqual(detail.writes,[step.output]);
+   assert.deepEqual(detail.gaps,i?[gaps[1]]:[]);
+   assert.equal(detail.primaryEvidence?.evidence_id,step.id);
+   assert.deepEqual(detail.moreEvidence.map(e=>e.evidence_id),['save']);
+   const html=renderToStaticMarkup(React.createElement(FeatureReadingDetail,{guide,result,selected,view:'timeline',
+     onFile:()=>{},onStep:()=>{},onEvidence:()=>{},onOpenFunctionCalls:()=>{},onOpenFunctionSequence:()=>{}}));
+   assert.ok(html.includes('查看对应函数调用链 →')&&html.includes('在调用时间图中定位 →'));
+ }
+ const ambiguous={...walk,steps:[{...steps[0],evidence_ids:['save']}]};
+ assert.deepEqual(featureGraphReadingGuide(graph,[ambiguous],['']).handoffs,[]);
 });
 
 test('unknown order has no sequence arrows and distinct selection types cannot collide',()=>{

@@ -102,11 +102,12 @@ export function applyOverviewReview(value:unknown,result:AnalysisResult):{result
   }
   const copy=structuredClone(result),gapIds=new Set(copy.gaps.map(gap=>gap.gap_id));
   let claims=copy.claims.filter(claim=>!removedClaims.has(claim.claim_id));
+  const labels=new Map(result.nodes.map(node=>[node.node_id,node.label]));
   const gaps:AnalysisResult['gaps'][number][]=rejected.map(item=>{
     const edge=edges.get(item.edge_id)!;
     let gapId=`overview-review-${sha(edge.edge_id).slice(0,16)}`;while(gapIds.has(gapId))gapId+='-r';gapIds.add(gapId);
-    return {gap_id:gapId,kind:'other' as const,question:`关系 ${edge.edge_id}「${edge.label}」待确认：${item.reason}`,
-      impact:`独立模型复核为 ${item.verdict}，已从正式关系中排除；模型复核不等于事实证明。`,
+    return {gap_id:gapId,kind:'other' as const,question:`${labels.get(edge.source_node_id)} → ${labels.get(edge.target_node_id)}「${edge.label}」待确认：${item.reason}`,
+      impact:`独立复核发现${item.verdict==='contradicted'?'源码与描述矛盾':'源码依据不足'}，已从正式关系中排除。模型复核不等于事实证明。`,
       suggested_action:'本次自动补查的已查位置和剩余限制见原因及源码依据；补查记录随分析保存，无需手工核对。',related_node_ids:[edge.source_node_id,edge.target_node_id],claim_ids:[],evidence_ids:[...edge.evidence_ids]};
   });
   if(review.summary.verdict==='uncertain'){

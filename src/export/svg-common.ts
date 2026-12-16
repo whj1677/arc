@@ -32,10 +32,13 @@ export function escapeXml(value: string) {
     .replaceAll('"', '&quot;').replaceAll("'", '&apos;');
 }
 
-function emWidth(char: string) {
+function emWidth(char: string, monospace = false) {
   if (/\p{Mark}|\u200d/u.test(char)) return 0;
+  if (monospace && char.codePointAt(0)! < 128) return 0.6;
+  if (/[il1I.,:;\/|!'()\[\] ]/.test(char)) return 0.34;
   if (/[MWmw@%&#]/.test(char)) return 0.95;
-  if (/[A-Z]/.test(char)) return 0.72;
+  if (/[A-Z]/.test(char)) return 0.68;
+  if (/[0-9a-z]/.test(char)) return 0.55;
   return char.codePointAt(0)! < 128 ? 0.6 : 1;
 }
 
@@ -43,13 +46,13 @@ export function svgTextWidth(text: string, fontSize: number) {
   return Array.from(text).reduce((sum, ch) => sum + emWidth(ch) * fontSize, 0);
 }
 
-export function wrapSvgLines(text: string, maxWidthPx: number, fontSize: number): string[] {
+export function wrapSvgLines(text: string, maxWidthPx: number, fontSize: number, monospace = false): string[] {
   const lines: string[] = [];
   for (const paragraph of text.replace(/\r\n?/g, '\n').replaceAll('\t', '    ').split('\n')) {
     let line = '', width = 0;
     for (const char of paragraph) {
-      const next = emWidth(char) * fontSize;
-      if (line && width + next > maxWidthPx) {
+      const next = emWidth(char, monospace) * fontSize;
+      if (line && width + next > maxWidthPx * 0.92) {
         lines.push(line);
         line = '';
         width = 0;
@@ -67,7 +70,7 @@ export function svgText(lines: readonly string[], x: number, y: number, fontSize
 } = {}) {
   const lineHeight = options.lineHeight ?? Math.ceil(fontSize * 1.5);
   return `<text xml:space="preserve" font-family="${escapeXml(options.mono ? mono : sans)}" font-size="${fontSize}" fill="${options.color ?? '#203646'}" font-weight="${options.weight ?? 400}" text-anchor="${options.anchor ?? 'start'}">${lines.map((line, i) =>
-    `<tspan x="${x}" y="${y + i * lineHeight}"${line ? ` textLength="${Number(svgTextWidth(line, fontSize).toFixed(2))}" lengthAdjust="spacingAndGlyphs"` : ''}>${escapeXml(line)}</tspan>`).join('')}</text>`;
+    `<tspan x="${x}" y="${y + i * lineHeight}">${escapeXml(line)}</tspan>`).join('')}</text>`;
 }
 
 export function finishDiagram(meta: DiagramExportMetadata, body: string, bounds: Rect, counts: DiagramCounts, legend: string): DiagramExportResult {
@@ -83,10 +86,10 @@ export function finishDiagram(meta: DiagramExportMetadata, body: string, bounds:
   const footerY = Math.ceil(headerHeight + bounds.height + margin * 2), height = footerY + footer.length * 22 + 32;
   const markers = Object.entries(arrowColors).map(([name, color]) =>
     `<marker id="arrow-${name}" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="${color}"/></marker>`).join('');
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"><title>${escapeXml(meta.diagramTitle)}</title><defs>${markers}</defs><rect width="${width}" height="${height}" fill="#f8fafc"/><rect width="${width}" height="${headerHeight}" fill="#173a47"/>` +
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img"><title>${escapeXml(meta.diagramTitle)}</title><defs>${markers}</defs><rect width="${width}" height="${height}" fill="#f6f8f5"/><rect width="${width}" height="${headerHeight}" fill="#12362d"/>` +
     svgText(title, margin, 40, 24, { color: '#ffffff', weight: 700, lineHeight: 34 }) +
-    svgText(details, margin, 37 + title.length * 34, 14, { color: '#dceff0', lineHeight: 22 }) +
-    `<g transform="translate(${margin - bounds.x} ${headerHeight + margin - bounds.y})">${body}</g><rect x="0" y="${footerY}" width="${width}" height="${height - footerY}" fill="#e8eff2"/>` +
+    svgText(details, margin, 37 + title.length * 34, 14, { color: '#dcefe6', lineHeight: 22 }) +
+    `<g transform="translate(${margin - bounds.x} ${headerHeight + margin - bounds.y})">${body}</g><rect x="0" y="${footerY}" width="${width}" height="${height - footerY}" fill="#e8f0eb"/>` +
     svgText(footer, margin, footerY + 28, 14, { lineHeight: 22 }) + '</svg>';
   return { svg, width, height, scopeSummary: meta.scopeLabel, ...counts };
 }

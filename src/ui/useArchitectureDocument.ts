@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { validateArchitectureDocument, type ArchitectureDocument, type ArchitectureVersionSummary, type CodeBaseline } from '../architecture-workspace';
+import { CURRENT_AUTO_LAYOUT_VERSION, validateArchitectureDocument, type ArchitectureDocument, type ArchitectureVersionSummary, type CodeBaseline } from '../architecture-workspace';
 import { computeAutoLayoutPositions } from './architecture-map';
 import type { ArcApi } from '../shared';
 
@@ -115,6 +115,7 @@ export class ArchitectureEditorStore {
   };
   applyAutoLayout = (width: number) => this.updateDraft(doc => ({ ...doc, layout: {
     ...doc.layout, positions: computeAutoLayoutPositions(doc, width), manual_positions: [],
+    auto_layout_version: CURRENT_AUTO_LAYOUT_VERSION,
   } }));
 
   private async runUpdate(busy: Exclude<UpdateBusy, 'idle'>, operation: string, args: Record<string, unknown> = {}) {

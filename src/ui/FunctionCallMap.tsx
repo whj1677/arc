@@ -13,15 +13,18 @@ type Props={
   search:string;
   zoom:number;
   evidence:(evidence:SourceEvidence)=>void;
+  hideBottomSelection?:boolean;
 };
 
-export function FunctionCallMap({result,pathId,selected,select,search,zoom,evidence}:Props){
+export function FunctionCallMap({result,pathId,selected,select,search,zoom,evidence,hideBottomSelection}:Props){
   const m=useMemo(()=>functionCallMap(result,pathId,selected),[result,pathId,selected]);
   const root=useRef<HTMLDivElement>(null);
   const marker='function-map-'+useId().replace(/:/g,'');
   const query=search.trim().toLowerCase();
   const selectedLink=m.links.find(link=>link.id===selected||link.edgeIds.some(id=>edgeSelection(id)===selected));
+  const focused=m.boxes.has(selected)||!!selectedLink;
   useEffect(()=>{
+    if(!focused)return;
     const breadcrumb = root.current?.querySelector<HTMLElement>('.function-map-breadcrumb');
     if (breadcrumb) breadcrumb.scrollLeft = breadcrumb.scrollWidth;
     const frame = root.current?.querySelector<HTMLElement>('.reading-diagram-frame');
@@ -34,42 +37,45 @@ export function FunctionCallMap({result,pathId,selected,select,search,zoom,evide
       top: frame.scrollTop + box.top - viewport.top - 42,
       left: frame.scrollLeft + box.left - viewport.left - (frame.clientWidth - box.width) / 2,
     });
-  },[result.result_id,pathId,m.focus.selected,selectedLink?.id]);
-  const selectedNode=m.nodes.some(node=>node.node_id===m.focus.selected);
+  },[result.result_id,pathId,focused,m.focus.selected,selectedLink?.id]);
   const nodeName=(id:string)=>{const node=m.nodes.find(item=>item.node_id===id);return node?functionInfo(result,node).details?.symbol||node.label:id;};
   const fileName=(path:string|null|undefined)=>path?.split('/').at(-1)||'文件待确认';
   const entryPath=m.focus.entryPath;
-  const entryNodes=new Set(entryPath);
-  const entryLinks=new Set(entryPath.slice(1).map((id,index)=>`${entryPath[index]}→${id}`));
-  const related=new Set([selected,...m.focus.upstream,...m.focus.downstream,...entryPath]);
+  const entryNodes=new Set(focused&&!selectedLink?entryPath:[]);
+  const entryLinks=new Set([...entryNodes].slice(1).map((id,index)=>`${entryPath[index]}→${id}`));
+  const related=new Set(selectedLink?[selectedLink.from,selectedLink.to]:[selected,...m.focus.upstream,...m.focus.downstream,...entryPath]);
   const selectedSources=selectedLink?[...new Map([
     selectedLink.callerDefinition,selectedLink.callerDeclaration,selectedLink.calleeDefinition,selectedLink.calleeDeclaration,...selectedLink.callsites
   ].filter((item):item is SourceEvidence=>!!item).map(item=>[item.evidence_id,item] as const)).values()]:[];
   if(!m.nodes.length)return <p className="fr-empty">这版分析尚未提供函数入口与调用依据。</p>;
   const linkLayers=m.links.map(link=>{
     const {d,labelX,labelY}=m.routes.get(link.id)!;
-    const siblings=m.links.filter(item=>item.from===link.from&&item.to===link.to);
-    const expanded=selected===link.id||link.edgeIds.some(id=>edgeSelection(id)===selected),targetFile=m.nodeSources.get(link.to)?.path;
+    const expanded=selectedLink===link;
     const relation=link.fileRelation==='same-file'?'同文件':link.fileRelation==='cross-file'?'跨文件':'文件待确认';
     const height=callLabelHeight(expanded);
-    const label=link.fileRelation==='cross-file'?fileName(targetFile)+' → '+nodeName(link.to):nodeName(link.to)+(siblings.length>1?' · '+(siblings.findIndex(item=>item.id===link.id)+1)+'/'+siblings.length:'');
-    const className=`function-map-link ${link.kind} ${link.status} ${link.fileRelation} ${expanded?'selected':''} ${entryLinks.has(`${link.from}→${link.to}`)?'on-entry-path':''}`;
+    const dim=focused&&(selectedLink?!expanded:!related.has(link.from)||!related.has(link.to));
+    const className=`function-map-link ${link.kind} ${link.status} ${link.fileRelation} ${expanded?'selected':''} ${entryLinks.has(`${link.from}→${link.to}`)?'on-entry-path':''} ${dim?'function-map-dim':''}`;
     const title=link.label+'\n'+relation+'\n传入：'+link.input+(link.condition?'\n条件：'+link.condition:'');
     const activate=()=>select(link.id);
     return {
       path:<g key={link.id} className={className} aria-hidden="true" onClick={activate}>
         <title>{title}</title><path className="diagram-hit" d={d}/><path className="diagram-link" d={d} markerEnd={`url(#${marker})`}/>
       </g>,
-      label:<g key={link.id} className={className} data-function-call={link.id} role="button" tabIndex={0} aria-label={`${link.label}，${relation}，传入：${link.input}`} onClick={activate} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();activate();}}}>
+      label:<g key={link.id} className={className} data-function-call={link.id} role="button" tabIndex={0} aria-pressed={expanded} aria-label={title} onClick={activate} onKeyDown={event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();activate();}}}>
         <title>{title}</title>
         <foreignObject x={labelX} y={labelY-height/2} width={callLabelWidth} height={height}>
-          <div className="function-map-args"><small>{relation} · {link.kind==='call'?'调用':link.kind==='callback'?'回调':'异步'}{link.condition?' · 有条件':''}</small><span title={expanded?link.input:label}>{expanded?link.input:label}</span></div>
+          <div className="function-map-args" title={title}>
+            <b>{link.label}</b>
+            {expanded?<><small>传入：{link.input}</small>{link.condition&&<small>条件：{link.condition}</small>}</>
+              :<small>{relation} · {link.kind==='call'?'调用':link.kind==='callback'?'回调':'异步'}{link.condition?' · 有条件':''}</small>}
+          </div>
         </foreignObject>
       </g>,
     };
   });
-  return <div className="function-call-map" ref={root}><div className="diagram-caption"><strong>函数调用链</strong><span>{m.nodes.length} 个函数 · {m.links.length} 条调用 · 选择连线查看调用依据</span></div>
-    {selectedNode&&<nav className="function-map-focus" aria-label="当前函数的调用位置">
+  return <div className="function-call-map" ref={root}><div className="diagram-caption"><strong>函数调用链</strong><span>{m.nodes.length} 个函数 · {m.links.length} 条调用 · 选择连线查看调用依据</span>
+      {focused&&<button className="function-map-reset" onClick={()=>select('')}>显示全部</button>}</div>
+    {focused&&<nav className="function-map-focus" aria-label="当前函数的调用位置">
       <div className="function-map-focus-heading">
         <strong>{m.focus.reachable?'入口至此的代表路径':'当前函数的已记录关系'}</strong>
         <small>{m.focus.reachable?'按源码关系取一条最短路径':'当前入口到此函数的路径待确认'}</small>
@@ -92,19 +98,18 @@ export function FunctionCallMap({result,pathId,selected,select,search,zoom,evide
         </foreignObject>
       </g>)}
     <g>{linkLayers.map(link=>link.path)}</g>
-    <g>{linkLayers.map(link=>link.label)}</g>
     {m.nodes.map(node=>{const b=m.boxes.get(node.node_id)!,info=functionInfo(result,node),source=m.nodeSources.get(node.node_id)!,symbol=info.details?.symbol||node.label;
       const location=source.definition||source.declaration;
       const range=location?`:${location.line_start}–${location.line_end}`:'';
       const unknownLocation='定义与声明位置待确认';
       return <foreignObject key={node.node_id} data-function-node={node.node_id} data-zoom-anchor x={b.x} y={b.y} width={b.w} height={b.h}>
-        <button aria-pressed={selected===node.node_id} className={`function-map-node ${entryNodes.has(node.node_id)?'on-entry-path':''} ${related.has(node.node_id)?'focus-related':''} ${query&&![symbol,node.description,source.path].join(' ').toLowerCase().includes(query)?'diagram-dim':''}`}
+        <button aria-pressed={selected===node.node_id} className={`function-map-node ${entryNodes.has(node.node_id)?'on-entry-path':''} ${focused?(related.has(node.node_id)?'focus-related':'function-map-dim'):''} ${query&&![node.label,symbol,node.description,source.path].join(' ').toLowerCase().includes(query)?'diagram-dim':''}`}
           onClick={()=>select(node.node_id)} title={symbol+'\n'+node.description}>
-          <small className="function-node-meta">
+          <strong>
             {m.entry===node.node_id && <em className="function-entry-badge">入口</em>}
-            <span>{symbol.includes('.') ? symbol.split('.').slice(0,-1).join('.') : '函数'}</span>
-          </small>
-          <strong>{symbol.split('.').at(-1)}</strong>
+            {node.label}
+          </strong>
+          {symbol!==node.label&&<code className="function-node-symbol">{symbol}</code>}
           <span className="function-node-purpose">{node.description}</span>
           <small className="function-node-location" title={location?location.path+range:unknownLocation}>
             {location?(source.declaration?'声明 · ':'')+fileName(location.path)+range:unknownLocation}
@@ -112,8 +117,9 @@ export function FunctionCallMap({result,pathId,selected,select,search,zoom,evide
         </button>
       </foreignObject>;
     })}
+    <g className="function-map-labels">{linkLayers.map(link=>link.label)}</g>
     </Diagram>{!m.entry&&<p className="muted">这版仅记录了调用关系，工程入口尚未确认。</p>}
-    {selectedLink&&<section className="function-map-selection" aria-label="所选调用关系">
+    {!hideBottomSelection&&selectedLink&&<section className="function-map-selection" aria-label="所选调用关系">
       <div>
         <span className="eyebrow">{selectedLink.fileRelation==='same-file'?'同文件关系':selectedLink.fileRelation==='cross-file'?'跨文件关系':'文件关系待确认'}</span>
         <h3>{selectedLink.label}</h3>

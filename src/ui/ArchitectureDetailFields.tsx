@@ -84,7 +84,7 @@ export function ModuleMaintenance({ module: m, editor, snapshots, defaultSnapsho
       {deleting && <ArchitectureDeleteDialog editor={editor} moduleId={m.id} close={() => setDeleting(false)} deleted={() => select('')} />}
     </fieldset> : <>
       <div className="row"><span>所属分层 · {layers[m.layer]}</span><span>父模块 · {doc.modules.find(item => item.id === m.parent_id)?.name ?? '无'}</span></div>
-      <section><h3>人工说明</h3><p>{m.notes || '暂无人工说明'}</p></section>
+      {m.notes?.trim() && <section><h3>人工说明</h3><p>{m.notes}</p></section>}
     </>}
     <section className="system-sources"><h3>代码关联</h3>{m.code_links.length ? m.code_links.map(link => {
       const id = bindingSnapshotId(link, m.evidence, defaultSnapshotId);
@@ -95,7 +95,9 @@ export function ModuleMaintenance({ module: m, editor, snapshots, defaultSnapsho
 
 export function reviseRelation(item: ArchitectureRelation, changes: Partial<ArchitectureRelation>): ArchitectureRelation {
   const moved = (changes.from !== undefined && changes.from !== item.from) || (changes.to !== undefined && changes.to !== item.to);
-  return { ...item, ...changes, ...(moved && { transfers: undefined }), origin: revised(item.origin), status: 'manual',
+  const changedConnection = moved || (changes.kind !== undefined && changes.kind !== item.kind);
+  return { ...item, ...changes, ...(moved && { transfers: undefined }), origin: revised(item.origin),
+    status: changedConnection ? 'manual' : item.status,
     updated_at: new Date().toISOString() };
 }
 
@@ -115,6 +117,6 @@ export function RelationMaintenance({ relation: r, editor, select }: DetailProps
       <label>人工备注<textarea aria-label="人工备注" value={r.notes ?? ''} onChange={e => update({ notes: e.target.value })} /></label>
       <div className="row"><button onClick={() => { editor.updateDraft(d => ({ ...d, relations: d.relations.map(item => item.id === r.id ? { ...item, hidden: true } : item) })); select(''); }}>隐藏关系</button>
         <button onClick={() => { editor.updateDraft(d => applyRelationDelete(d, r.id)); select(''); }}>删除关系</button></div>
-    </fieldset> : <section><h3>人工备注</h3><p>{r.notes || '暂无人工备注'}</p></section>}
+    </fieldset> : r.notes?.trim() && <section><h3>人工备注</h3><p>{r.notes}</p></section>}
   </>;
 }

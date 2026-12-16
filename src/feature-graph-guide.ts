@@ -1,15 +1,51 @@
 import type { FunctionWalkthrough } from '../contracts/agent-adapter';
 import type { AnalysisResult, ReadingGuide } from './shared';
+import { callStepKey } from './ui/function-sequence-model';
 
 const unique = (ids: readonly string[]) => [...new Set(ids)];
 type Graph = Pick<AnalysisResult, 'nodes' | 'edges' | 'evidence'>;
+type WalkStep = FunctionWalkthrough['steps'][number];
+const readingStepId = (pathIndex: number, stepIndex: number) => `reading.${pathIndex + 1}.${stepIndex + 1}`;
+
+// Keep walkthrough metadata out of the closed, persisted ReadingGuide schema.
+export function guideStepLinks(result: AnalysisResult, guide: ReadingGuide) {
+  const links = new Map<string, WalkStep & { step_key: string }>();
+  const steps = new Map(guide.steps.map(step => [step.id, step]));
+  guide.paths.forEach((path, pathIndex) => {
+    const walk = result.function_walkthroughs?.find(walk => walk.id === path.id);
+    if (!walk) return;
+    walk.steps.forEach((step, stepIndex) => {
+      const generated = readingStepId(pathIndex, stepIndex);
+      const id = path.step_ids[stepIndex] === generated ? generated : step.id;
+      if (path.step_ids.includes(id) && steps.get(id)?.node_ids.includes(step.to_node_id)) {
+        links.set(id, { ...step, step_key: callStepKey(walk.id, step.id) });
+      }
+    });
+  });
+  return links;
+}
+
+export function matchCallEdge(graph: Graph, step: WalkStep) {
+  if (!['call', 'callback', 'dispatch'].includes(step.kind)) return;
+  const kind = step.kind === 'call' ? 'sync_call' : 'execution_boundary';
+  const candidates = graph.edges.filter(e => e.source_node_id === step.from_node_id && e.target_node_id === step.to_node_id && e.kind === kind);
+  if (candidates.length < 2) return candidates[0];
+  const definition = graph.nodes.find(n => n.node_id === step.to_node_id)?.function_details?.definition_evidence_id;
+  // A shared definition or context cannot distinguish two invocations.
+  const refs = step.evidence_ids.filter(id => id !== definition);
+  const callsites = graph.evidence.filter(e => e.role === 'callsite' && refs.includes(e.evidence_id)).map(e => e.evidence_id);
+  const sites = (callsites.length ? callsites : refs).filter(id => candidates.filter(e => e.evidence_ids.includes(id)).length === 1);
+  const matches = candidates.filter(e => sites.some(id => e.evidence_ids.includes(id)));
+  return matches.length === 1 ? matches[0] : undefined;
+}
 
 export function savedReadingGuide(result?: AnalysisResult): ReadingGuide | undefined {
   const guide = result?.reading_guide;
   if (guide && /^feature-graph-[0-9a-f]{32}$/.test(result.result_id) && result.function_walkthroughs?.length
-    && !guide.roles.length && !guide.handoffs.length && guide.files.every(f => f.title === f.path && !f.detail)
+    && (guide.steps.some(step => step.node_ids.length > 1)
+      || (!guide.roles.length && !guide.handoffs.length && guide.files.every(f => f.title === f.path && !f.detail)))
     && result.nodes.every(n => n.function_details)) {
-    // Older compact graphs stored only step links and full paths. Project from that saved graph without rewriting it.
+    // Re-project legacy compact graphs with merged callers or missing roles without rewriting them.
     return featureGraphReadingGuide(result, result.function_walkthroughs, guide.paths.map(p => p.intro));
   }
   return guide;
@@ -30,29 +66,24 @@ export function featureGraphReadingGuide(graph: Graph, walks: readonly FunctionW
     const stepIds = walk.steps.map((step, stepIndex) => {
       const actor = nodes.get(step.to_node_id);
       if (!actor) throw Error(`路径 ${walk.id} 步骤 ${step.id} 引用未知函数：${step.to_node_id}`);
-      const nodeIds = unique(step.from_node_id ? [step.from_node_id, step.to_node_id] : [step.to_node_id]);
-      const id = `reading.${pathIndex + 1}.${stepIndex + 1}`;
+      const id = readingStepId(pathIndex, stepIndex);
       steps.push({ id, title: step.text, actor: actor.label, text: step.input, outcome: step.output, detail: step.condition,
-        node_ids: nodeIds, evidence_ids: step.evidence_ids });
+        node_ids: [step.to_node_id], evidence_ids: step.evidence_ids });
       // Callsite evidence often cites only the caller. Include both confirmed definition files.
-      const definitionFiles = nodeIds.map(n => functionFile.get(n));
+      const definitionFiles = [step.from_node_id, step.to_node_id].map(n => n && functionFile.get(n));
       for (const path of definitionFiles) if (path) roles.add(roleId.get(path)!);
       for (const path of [...definitionFiles, ...step.evidence_ids.map(e => evidencePath.get(e))]) {
         if (path) { files.add(path); stepsByFile.get(path)!.add(id); }
       }
-      if (step.from_node_id && ['call', 'callback', 'dispatch'].includes(step.kind)) {
+      const edge = matchCallEdge(graph, step);
+      if (step.from_node_id && edge?.status === 'source_supported') {
         const from = functionFile.get(step.from_node_id), to = functionFile.get(step.to_node_id)!;
-        const kind = step.kind === 'call' ? 'sync_call' : 'execution_boundary';
-        const candidates = graph.edges.filter(e => e.source_node_id === step.from_node_id && e.target_node_id === step.to_node_id
-          && e.kind === kind && e.status === 'source_supported');
-        // Distinguish different callsites of the same function pair on separate branches.
-        const sites = candidates.length === 1 ? candidates : candidates.filter(e => e.evidence_ids.some(ref => step.evidence_ids.includes(ref)));
-        if (from && from !== to && sites.length) {
+        if (from && from !== to) {
           const sourceRole = roleId.get(from)!, targetRole = roleId.get(to)!;
           handoffIds.push(id);
           handoffs.push({ id, from: sourceRole, to: targetRole, label: step.text, kind: step.kind === 'call' ? '同步调用' : step.kind === 'callback' ? '回调' : '分派',
             send: step.input, receive: step.output, detail: step.condition,
-            evidence_ids: unique([...step.evidence_ids, ...sites.flatMap(e => e.evidence_ids)]) });
+            evidence_ids: unique([...step.evidence_ids, ...edge.evidence_ids]) });
         }
       }
       return id;

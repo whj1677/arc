@@ -100,6 +100,11 @@ export function architectureExportStatus(doc: ArchitectureDocument) {
 const roleNames = { stage: '模块', function: '函数', resource: '资源', decision: '决策', execution_boundary: '执行边界' };
 const tierNames = { entry: '入口交互', core: '核心控制', foundation: '存储底层' };
 const tierColor = { entry: '#286685', core: '#2e6d58', foundation: '#82612a' };
+const badgeColors = {
+  已更新: ['#dff3e8', '#256043'], 更新失败: ['#fbe8e5', '#92332a'],
+  人工补充: ['#ecf3fb', '#325f89'], 人工修订: ['#ecf3fb', '#325f89'],
+  待核实: ['#fff0ce', '#73510b'], 待复核: ['#fff0ce', '#73510b'], 规划中: ['#fbebcb', '#795319'],
+};
 function cardContent(m: ArchitectureModule, width: number, degree: number, children: number) {
   let y = 24;
   const content: string[] = [];
@@ -111,9 +116,10 @@ function cardContent(m: ArchitectureModule, width: number, degree: number, child
   block(tierNames[m.layer] + ' · ' + roleNames[m.kind], 12, 21, tierColor[m.layer], 600);
   block(m.name, 16, 23, '#182f3e', 700);
   if (m.summary) block(m.summary, 13, 19, '#425767');
-  const tags: string[] = [];
+  const tags: (keyof typeof badgeColors)[] = [];
   if (m.implementation_status === 'planned') tags.push('规划中');
-  if (m.origin === 'manual' || m.origin === 'manual_override') tags.push('人工补充');
+  if (m.origin === 'manual') tags.push('人工补充');
+  if (m.origin === 'manual_override') tags.push('人工修订');
   if (m.origin === 'needs_verification' || m.implementation_status === 'needs_verification') tags.push('待核实');
   if (m.analysis_status === 'needs_review') tags.push('待复核');
   if (m.analysis_status === 'failed') tags.push('更新失败');
@@ -122,7 +128,8 @@ function cardContent(m: ArchitectureModule, width: number, degree: number, child
   for (const tag of tags) {
     const w = svgTextWidth(tag, 12) + 14;
     if (x + w > width - 10) { y += 23; x = 12; }
-    content.push(`<rect x="${x}" y="${y - 14}" width="${w}" height="19" rx="5" fill="#fbefda"/>`, svgText([tag], x + 7, y, 12, { color: '#734917' }));
+    const [fill, color] = badgeColors[tag];
+    content.push(`<rect x="${x}" y="${y - 14}" width="${w}" height="19" rx="5" fill="${fill}"/>`, svgText([tag], x + 7, y, 12, { color }));
     x += w + 4;
   }
   if (tags.length) y += 23;
@@ -168,7 +175,29 @@ interface ExportLink {
   relation: ArchitectureRelation; path: string; anchor: Point; preferred: Point; external?: boolean;
 }
 
-function renderScope(params: ArchitectureExportParams, scope: SubgraphPreview, scopeName: string) {
+type LegendRow = { relation: ArchitectureRelation; endpoints: string; label: string; color: string };
+function relationTable(rows: LegendRow[], diagram: Rect) {
+  const width = Math.max(656, Math.min(diagram.width, 1160));
+  const x = diagram.x + (diagram.width - width) / 2, top = diagram.y + diagram.height + 22;
+  const split = Math.round(width * 0.53);
+  let y = top + 36;
+  const parts = [rectMarkup({ x, y: top, width, height: 36 }, 'fill="#12362d"'),
+    svgText(['编号'], x + 14, top + 23, 13, { color: '#ffffff' }),
+    svgText(['起点 → 终点'], x + 60, top + 23, 13, { color: '#ffffff' }),
+    svgText(['关系说明'], x + split, top + 23, 13, { color: '#ffffff' })];
+  rows.forEach(({ relation, endpoints, label, color }, i) => {
+    const names = wrapSvgLines(endpoints, split - 76, 13), description = wrapSvgLines(label, width - split - 14, 13);
+    const height = Math.max(names.length, description.length) * 20 + 12;
+    parts.push(`<g data-relation-row="${escapeXml(relation.id)}">`,
+      rectMarkup({ x, y, width, height }, `fill="${i % 2 ? '#eaf2ed' : '#ffffff'}"`),
+      svgText([String(i + 1)], x + 27, y + 21, 13, { anchor: 'middle', weight: 700, color }),
+      svgText(names, x + 60, y + 21, 13), svgText(description, x + split, y + 21, 13, { color }), '</g>');
+    y += height;
+  });
+  return { markup: parts.join(''), bounds: { x, y: top, width, height: y - top } };
+}
+
+function renderScope(params: ArchitectureExportParams, scope: SubgraphPreview, scopeName: string, numbered = false) {
   const { doc } = params, { includedModules, internalRelations, externalInbound, externalOutbound } = scope;
   const visibleRelations = [...internalRelations, ...externalInbound, ...externalOutbound];
   const modules = new Map(doc.modules.map(m => [m.id, m]));
@@ -188,7 +217,7 @@ function renderScope(params: ArchitectureExportParams, scope: SubgraphPreview, s
   const extents: Rect[] = [{ x: layout.minX, y: layout.minY, width: layout.width, height: layout.height }, ...occupied, ...layout.boundaries];
   const layerFills = { boundary: '#eaf2f7', core: '#eaf3ef', infrastructure: '#f6f2e9' };
   for (const l of layout.layers) {
-    regions.push(rectMarkup(l, `rx="9" fill="${layerFills[l.id]}" stroke="#c8d5da"`));
+    regions.push(rectMarkup(l, `data-layer="${l.id}" rx="9" fill="${layerFills[l.id]}" stroke="#c8d5da"`));
     regions.push(svgText([l.title], l.x + 14, l.y + 25, 15, { weight: 700 }));
     occupied.push({ x: l.x + 8, y: l.y + 2, width: svgTextWidth(l.title, 15) + 16, height: 29 });
   }
@@ -221,19 +250,30 @@ function renderScope(params: ArchitectureExportParams, scope: SubgraphPreview, s
       links.push({ relation: r, path: `M${start.x} ${start.y} C${middle} ${start.y}, ${middle} ${end.y}, ${end.x} ${end.y}`, anchor, preferred: anchor, external: true });
     }
   }
+  const legendRows: LegendRow[] = [];
   for (const { relation: r, path, anchor, preferred, external } of links) {
     const uncertain = r.status === 'inferred' || r.status === 'needs_verification' || r.origin === 'needs_verification';
     const kind = external ? 'external' : uncertain ? 'uncertain' : r.kind === 'return' ? 'return' : 'default';
     const color = arrowColors[kind];
     const hint = r.transfers?.map(t => t.label).filter(t => t !== r.label).join('、');
-    const label = [r.label, hint, uncertain ? '待核实' : r.origin.startsWith('manual') ? '人工补充' : ''].filter(Boolean).join(' · ');
-    const lines = wrapSvgLines(label, 174, 12), width = Math.max(44, ...lines.map(s => svgTextWidth(s, 12) + 18));
-    const b = placeCaption(preferred, width, lines.length * 18 + 6, occupied);
+    const manual = r.status === 'manual' || r.origin === 'manual';
+    const badge = r.origin === 'manual_override' ? '人工修订' : manual ? '人工补充' : '';
+    const label = [r.label, hint, badge, uncertain ? '待核实' : ''].filter(Boolean).join(' · ');
+    if (numbered) legendRows.push({ relation: r, endpoints: `${modules.get(r.from)!.name} → ${modules.get(r.to)!.name}`, label, color });
+    const lines = numbered ? [String(legendRows.length)] : wrapSvgLines(label, 174, 12);
+    const width = Math.max(numbered ? 24 : 44, ...lines.map(s => svgTextWidth(s, 12) + 18));
+    const b = placeCaption(numbered ? anchor : preferred, width, lines.length * 18 + 6, occupied);
     occupied.push(b); extents.push(b);
-    paths.push(`<path data-edge-id="${escapeXml(r.id)}" data-from="${escapeXml(r.from)}" data-to="${escapeXml(r.to)}" d="${path}" fill="none" stroke="${color}" stroke-width="1.8"${kind === 'default' ? '' : ' stroke-dasharray="6 3"'} marker-end="url(#arrow-${kind})"/>`);
+    const dash = external || uncertain ? ' stroke-dasharray="6 3"' : manual ? ' stroke-dasharray="1 4" stroke-linecap="round"' : '';
+    paths.push(`<path data-edge-id="${escapeXml(r.id)}" data-from="${escapeXml(r.from)}" data-to="${escapeXml(r.to)}" d="${path}" fill="none" stroke="${color}" stroke-width="1.8"${dash} marker-end="url(#arrow-${kind})"/>`);
     if (!overlaps(b, { ...anchor, width: 0, height: 0 })) paths.push(`<line x1="${anchor.x}" y1="${anchor.y}" x2="${b.x + b.width / 2}" y2="${b.y + b.height / 2}" stroke="${color}" opacity="0.55"/>`);
     captions.push(`<g data-edge-label="${escapeXml(r.id)}">` + rectMarkup(b, `rx="9" fill="#ffffff" stroke="${color}"`) +
-      svgText(lines, b.x + 9, b.y + 16, 12, { lineHeight: 18, color }) + '</g>');
+      svgText(lines, b.x + width / 2, b.y + 16, 12, { lineHeight: 18, color, anchor: 'middle' }) + '</g>');
+  }
+  if (numbered) {
+    const table = relationTable(legendRows, boundsOf(extents));
+    captions.push(table.markup);
+    extents.push(table.bounds);
   }
   const baseline = doc.last_update?.read_baseline ?? doc.baseline;
   const externalBoundaryCount = externalInbound.length + externalOutbound.length;
@@ -244,7 +284,7 @@ function renderScope(params: ArchitectureExportParams, scope: SubgraphPreview, s
     statusLabel: architectureExportStatus(doc), exportedAt: params.exportedAt ?? doc.updated_at,
   }, [...regions, ...paths, ...nodes, ...captions].join(''), boundsOf(extents),
   { nodeCount: includedModules.length, edgeCount: visibleRelations.length, externalBoundaryCount },
-  '分层色块：入口交互 / 核心控制 / 存储底层　·　箭头：关系方向　·　虚线卡片：规划中　·　紫色虚线：[外部] 边界　·　琥珀色虚线：待核实');
+  '分层色块：入口交互 / 核心控制 / 存储底层　·　箭头：关系方向　·　虚线卡片：规划中　·　紫色虚线：[外部] 边界　·　琥珀色虚线：待核实或推断　·　点线：人工补充');
 }
 
 export function renderArchitectureSubgraphSvg(params: ArchitectureExportParams & SubgraphOptions & { rootModuleId: string }) {
@@ -257,5 +297,6 @@ export function renderArchitectureSvg(params: ArchitectureExportParams & {
 }) {
   if (params.selectedModuleId) return renderArchitectureSubgraphSvg({ ...params, ...params.subgraphOptions, rootModuleId: params.selectedModuleId });
   const scope = computeArchitectureScope(params.doc, params.search, params.scopeModuleIds);
-  return renderScope(params, { ...scope, externalInbound: [], externalOutbound: [] }, '当前图完整范围' + (params.search?.trim() ? ' · 筛选：' + params.search : ''));
+  return renderScope(params, { ...scope, externalInbound: [], externalOutbound: [] },
+    '当前图完整范围' + (params.search?.trim() ? ' · 筛选：' + params.search : ''), scope.internalRelations.length > 14);
 }

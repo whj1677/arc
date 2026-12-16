@@ -38,7 +38,8 @@ test('a rejected direction is excluded instead of silently changing its kind, pr
     assert.equal(applied.checked,2);assert.equal(applied.excluded,1);assert.deepEqual(result,original);
     assert.deepEqual(applied.result.edges,[result.edges[1]]);assert.deepEqual(applied.result.architecture?.edge_ids,['dependency']);
     assert.deepEqual(applied.result.claims,[result.claims[0],result.claims[2]]);assert.deepEqual(applied.result.nodes,result.nodes);
-    assert.match(applied.result.gaps[0].question,/backward-read.*数据库读取服务.*方向相反/);
+    assert.match(applied.result.gaps[0].question,/数据库 → 读取服务.*数据库读取服务.*方向相反/);
+    assert.doesNotMatch(applied.result.gaps[0].question,/backward-read/);
     assert.match(applied.result.gaps[0].impact,/模型复核不等于事实证明/);
     assert.deepEqual(applied.result.coverage.unresolved_scope,['未运行',applied.result.gaps[0].question]);
   }

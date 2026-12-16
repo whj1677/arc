@@ -54,10 +54,34 @@ test('every available saved feature view produces deterministic standalone XML a
     assert.doesNotMatch(drawing.svg, /foreignObject|var\(--|context-stroke|class=|NaN|undefined|Infinity/);
     assert.equal((drawing.svg.match(/<svg\b/g) || []).length, 1);
     const text = plain(drawing.svg);
-    for (const phrase of ['测试工程', '配置同步', '提交', featureViewNames[diagramView], '图例', 'saved-result-3', 'snapshot-demo-a', 'needs_review', '待复核']) assert.ok(text.includes(phrase), phrase);
+    for (const phrase of ['测试工程', '配置同步', '提交', featureViewNames[diagramView], '图例', 'saved-result-3', 'snapshot-demo-a', '来源待复核']) assert.ok(text.includes(phrase), phrase);
+    assert.doesNotMatch(text, /needs_review/);
     assert.ok(drawing.width > 0 && drawing.height > 0);
   }
   assert.equal(JSON.stringify(explanation), before);
+});
+
+test('feature export uses readable source labels for current and unknown snapshots', () => {
+  for (const [source_status, label] of [['current', '当前快照可核对'], ['unknown', '待核查']]) {
+    const drawing = renderFeatureDataflowSvg({ ...params, explanation: { ...explanation, source_status } });
+    assert.ok(plain(drawing.svg).includes('来源状态：' + label));
+  }
+});
+
+test('a long function description expands only its row and keeps call ports attached', () => {
+  const result = { ...explanation.result, nodes: explanation.result.nodes.map(n =>
+    n.node_id === handler.node_id ? { ...n, description: longAction } : n) };
+  const { svg } = renderFeatureDataflowSvg({ ...params, diagramView: 'call_map', explanation: { ...explanation, result } });
+  const boxes = new Map([...svg.matchAll(/<g data-function-node="([^"]+)"><rect x="[^"]+" y="([\d.]+)" width="[^"]+" height="([\d.]+)"/g)]
+    .map(([, id, y, height]) => [id, { y: Number(y), height: Number(height) }]));
+  const tall = boxes.get(handler.node_id)!, short = boxes.get(apply.node_id)!;
+  assert.ok(tall.height > 400 && short.height < 230 && tall.y + tall.height < short.y);
+  const route = svg.match(/data-edge-id="call-step:entry:invoke" d="([^"]+)"/)![1].match(/[\d.]+/g)!.map(Number);
+  assert.equal(route[1], tall.y + tall.height / 2);
+  assert.equal(route.at(-1), short.y + short.height / 2);
+  const loop = svg.match(/data-edge-id="call-step:entry:recurse" d="([^"]+)"/)![1].match(/-?[\d.]+/g)!.map(Number);
+  assert.equal(loop[1], short.y);
+  assert.equal(loop.at(-1), short.y - 4);
 });
 
 test('business export preserves the selected ordered lane, actor, payload and only supported failure links', () => {
