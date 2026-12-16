@@ -1,0 +1,43 @@
+{
+  "appId": "com.arc.desktop",
+  "productName": "Arc",
+  "asar": false,
+  "npmRebuild": false,
+  "electronDist": "node_modules/electron/dist",
+  "directories": { "output": "release" },
+  "files": [
+    "dist/**/*",
+    "!dist/**/*.map",
+    "assets/icon.ico",
+    "assets/icon.png",
+    "examples/source-fixture/**/*",
+    "examples/demo-overview.json",
+    "examples/analysis-result.json",
+    "package.json",
+    "!node_modules/**"
+  ],
+  "extraFiles": [
+    { "from": "docs/DISTRIBUTION.txt", "to": "运行说明.txt" },
+    { "from": "release/.staging-build-info.json", "to": "BUILD-INFO.json" }
+  ],
+  "win": {
+    "icon": "assets/icon.ico",
+    "executableName": "Arc",
+    "signAndEditExecutable": true,
+    "artifactName": "Arc-${version}-win-x64.zip",
+    "target": [
+      { "target": "nsis", "arch": ["x64"] },
+      { "target": "zip", "arch": ["x64"] }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Arc",
+    "deleteAppDataOnUninstall": false,
+    "artifactName": "Arc-Setup-${version}.exe"
+  }
+}

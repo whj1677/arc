@@ -1,59 +1,42 @@
-Arc 同事内测运行说明
-2026-11-21
+ARC 1.0.0-beta.1 · Windows x64 运行说明
 
-一、需要提前安装哪些软件（前置环境）
+一、安装、启动与升级
 
-1. 【必装】Node.js（推荐 v22 LTS，至少 v22.13.0）
-   用于运行内置的冻结源码只读 MCP 工具，也为 npm / pnpm 安装的命令行工具提供运行环境。
-   安装：https://nodejs.org/ 的 Windows 安装包，或使用 nvm for Windows、Volta、Scoop。现有 v20 用户请升级，内置 MCP 工具依赖 node:sqlite。
-   验证：node -v
+安装版 Arc-Setup-1.0.0-beta.1.exe：双击后按向导操作，默认安装到
+%LOCALAPPDATA%\Programs\Arc，无需管理员权限。升级前关闭 ARC，再运行新版安装程序。
 
-2. 【必装（二选一，或都装）】AI Agent 引擎
+便携版 Arc-1.0.0-beta.1-win-x64.zip：完整解压后双击 Arc.exe。
+升级前关闭 ARC，再将新版解压到新目录。
 
-   方案 A（推荐）：OpenAI Codex（≥ 0.163.0）
-   Arc 支持自动识别三类常见安装：
-   ① Codex Desktop 桌面客户端随附的 CLI。
-   ② 全局命令行安装：npm install -g @openai/codex，也可使用 pnpm、Volta 或 Scoop。
-   ③ VS Code 或 Cursor 的 OpenAI Codex 扩展随附的 CLI。
-   安装后请在 Codex 中完成登录。终端验证：codex --version 和 codex login status。
-   如果终端找不到 codex，可在 Arc 中查看检测结果，或在 PowerShell 中用完整路径执行对应命令，例如 & 'D:\Tools\codex.exe' login status。
+安装版和便携版都在 %APPDATA%\Arc 保存阅读记录、源码快照与设置。
+升级和卸载会保留该目录。
 
-   方案 B：DeepSeek Harness（DSH ≥ 0.2.1-rc.2）
-   安装示例：npm install -g @deepseek-ai/dsh。安装后在 DSH 中完成登录或配置本机模型凭据。
-   验证：dsh --version
+未签名的 Beta 版本可能触发 Windows SmartScreen 提示。请从 ARC 发布页下载，
+在下载目录打开 PowerShell，运行以下命令计算哈希。下载便携版时，请替换为 ZIP 文件名。
 
-3. 【推荐安装】Git for Windows
-   用于按 .gitignore 过滤构建产物，并支持「需求与开发」的差异对比、校验与回滚。
-   安装：https://git-scm.com/download/win
-   验证：git --version
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Arc-Setup-1.0.0-beta.1.exe'
 
-二、程序装在其他盘符 / 未加入 PATH 怎么办？
+将结果与同一发布页 SHA256SUMS.txt 里的同名条目核对。确认来源和哈希后，
+如需继续启动，可在 SmartScreen 中选择「更多信息」→「仍要运行」。
 
-Arc 会自动探测 PATH、Codex Desktop、VS Code / Cursor 扩展目录，以及 npm、pnpm、Volta、nvm、Scoop、npm_config_prefix 和常见 Program Files 安装目录。
-如果软件装在 D:\Tools\ 等自定义位置，打开 Arc → 左下角「连接 Agent」→ 展开「程序路径与运行环境」→ 点击对应的「选择程序…」。
-选中 codex.exe / codex.cmd、dsh.cmd / dsh.exe、node.exe 或 git.exe 后，Arc 会立即保存并检测。也可填写完整路径后点击「应用」，或点击「恢复自动」清除手动设置。
-如果选中的 codex.cmd 无法定位到实际程序，请选择安装目录中的 codex.exe。
+二、离线阅读
 
-三、启动与升级
+ARC 自带 Node.js 运行时。体验示例、阅读本地工程和使用原生 Codex CLI 分析，均无需另外安装 Node.js。
+离线阅读也无需 Git 或 AI 账号。未检测到 Git 时，ARC 会自动使用内置的 .gitignore 过滤规则。
 
-完整解压并保留 Arc-win32-x64 目录，双击其中的 Arc.exe。确认安装包来自可信的内部发布渠道后，如遇 Windows SmartScreen 的未签名提示，可点击「更多信息 → 仍要运行」。
-升级前关闭 Arc，再用新版替换整个 Arc-win32-x64 目录。个人历史数据保存在 %APPDATA%\Arc，升级后仍可继续使用。
+首次启动可点击「体验示例」，查看架构图，再到「功能走读」打开示例功能。
+也可点击「打开本地工程」，选择源码目录。ARC 只读扫描源码，生成 Tree-sitter 静态项目地图，
+支持符号搜索、1 跳调用关系、带行号的源码预览和编辑器跳转。
 
-四、3 步快速上手
+三、按需接入 AI 分析
 
-1. 打开 Arc，点击左下角「打开工程」，选择本地源码目录。理解工程时，Arc 只读访问原工程，并在本机生成冻结快照。要查看内置静态模块依赖，可直接切换到「代码模块依赖」，无需调用模型。
-2. 顶部「分析方式」默认推荐 Codex 直连，也可切换到 DSH。在设置或菜单中可选择模型和推理强度，无需手动打开终端或另建桌面会话。
-3. 在「工程全貌」点击「分析工程」，生成分层系统架构与功能目录。进入「功能走读」可查看首轮线索，也可点击「生成本组」或「批量选择」，按需展开函数调用链与调用时间图（双图）。
+打开「设置与 AI 引擎」，选择 OpenAI Codex CLI（≥ 0.163.0，推荐）或
+DeepSeek Harness（DSH ≥ 0.2.1-rc.2，可选）。ARC 提供 Codex 安装引导，检测到 CLI 后可一键登录。
+如果按引导选择通过 npm 安装 CLI，需要为该安装方式另行准备 Node.js。
+使用 DSH 时，请先在 DSH 中登录，再回到 ARC 检测。自定义安装位置可在「程序路径与运行环境」指定。
 
-五、高级连接（可选）
+AI 可针对冻结的源码执行只读架构分析、功能走读与原位追问。功能子图按需生成。
+调用 AI 时，所选引擎的模型服务会接收分析所需的源码。
+「协作开发 Beta」是独立入口，审阅需求包并批准文件范围后才会进入执行。
 
-如需接入已有 Codex 桌面会话或外部 Agent，可通过左下角「连接 Agent」启用本机 MCP / 桌面会话派发。
-
-六、数据与安全边界
-
-所有分析记录、快照与工程资料均保存在本机 %APPDATA%\Arc。调用模型分析时，所选快照的源码会发送到本机已登录的 Codex 或 DSH 所使用的模型服务。
-静态分析与模型复核不等于运行时测试或硬件验证。
-
-七、版本信息
-
-目录内的 BUILD-INFO.json 记录对应的 Git 提交、构建时间与校验哈希。
+应用目录中的 BUILD-INFO.json 记录了构建版本、Git 提交、构建时间和主程序代码的 SHA-256。

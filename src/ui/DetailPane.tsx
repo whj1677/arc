@@ -758,8 +758,8 @@ export function DetailPane({
             </section>}
           </div>
           <div className="inspector-actions">
-            <button onClick={askHere}>问这里</button>
-            <button className="primary" disabled={!development || project?.fictional} aria-expanded={development?.open ?? false}
+            <button className="primary" onClick={askHere}>问这里</button>
+            <button disabled={!development || project?.fictional} aria-expanded={development?.open ?? false}
               onClick={() => { setCorrectionKey(''); development?.toggle(); }}>修改这里</button>
             <button disabled={!scenario} aria-expanded={correctionOpen} onClick={() => {
               if (development?.open) development.toggle();

@@ -1,67 +1,48 @@
-# ARC · 工程全貌与功能走读工作台
+# ARC · 本地工程理解工作台
 
-ARC 是一个基于 Electron + React + TypeScript 的本地工程理解工作台，支持可追溯的源码阅读和按需求包执行的协作开发：冻结本地源码快照、生成带源码行号依据的工程全貌与函数调用链、在选中对象上原位提问，并将问答、批注与阅读位置持久化保存在本机。
+**接手一个陌生工程，先用 ARC 打开它。**
 
-## 核心能力
+## 下载与安装（Windows x64）
 
-- **需求与开发 / 系统演化驾驶舱**：在开发任务内查看系统架构与功能流程的变化，按源码行号打开 Diff，核对任务的变更影响。
-- **工程全貌与功能目录**：打开工程后自动冻结只读源码快照，生成系统架构、组件关系与功能目录，并经独立源码复核；发现关系疑点时自动补查原冻结快照。
-- **函数调用链与编辑器直达**：按入口查看跨文件调用链与调用时间图；点选节点、关系或步骤可查看准确文件与行号，并直接通过默认编辑器、Trae 或 VS Code 精准跳转到具体函数行。
-- **原位追问与预载依据**：在任意组件、函数、步骤或文件上直接提问（`reading-1`）。ARC 自动预载选中对象关联的冻结源码片段与整文件 SHA-256，结合精简推理默认设置减少等待时间；回答、纠错批注和阅读位置持久保存。
-- **本机引擎**：首次使用默认直连 Codex。已安装并登录的官方 `codex-cli`（≥ `0.163.0`）或 DSH Web 可直接分析工程、分析需求和执行已批准的任务。打开「连接 Agent」可检测本机引擎并更改所有工程共用的默认设置。
-- **可选外部执行**：在「连接 Agent」的高级设置中绑定同目录 Codex 桌面会话，或授权 MCP，由外部对话领取分析或需求任务。
-- **本地存储与向后兼容**：数据保存在 `%APPDATA%\Arc`（可用 `ARC_DATA_DIR` 指定独立目录），SQLite v2 完整兼容历史阅读记录与快照。
+从 [GitHub Releases](https://github.com/whj1677/arc/releases) 下载当前版本。
 
-## 启动与开发
+- **安装版** `Arc-Setup-<version>.exe`。双击安装，默认目录为 `%LOCALAPPDATA%\Programs\Arc`，无需管理员权限。升级时关闭 ARC 后运行新版安装程序。升级和卸载都会保留 `%APPDATA%\Arc` 中的阅读记录、快照和设置。
+- **便携版** `Arc-<version>-win-x64.zip`。完整解压到任意目录，双击 `Arc.exe`。升级时关闭 ARC，再将新版解压到新目录。便携版同样使用 `%APPDATA%\Arc` 保存数据。
 
-环境要求：Node.js 22+、Git（Windows 下 `start-desktop.cmd` 和 `npm test` 会自动回退查找标准安装的 Git for Windows）。使用直连执行时，安装并登录所选本机引擎。
+未签名的 Beta 版本可能触发 Windows SmartScreen 提示。请确认文件来自发布页，并在 PowerShell 中计算下载文件的 SHA-256，与同一发布页 `SHA256SUMS.txt` 中同名文件对应的值比对。确认来源和哈希后，如需继续启动，可在 SmartScreen 中选择「更多信息」→「仍要运行」。
 
 ```powershell
-# 安装依赖
-npm ci
-
-# 构建并启动桌面端（也可双击仓库根目录或上级目录的 启动Arc.cmd）
-npm start
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Arc-Setup-1.0.0-beta.1.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Arc-1.0.0-beta.1-win-x64.zip'
 ```
 
-### 常用检查命令
+## 离线起步（无需 Node.js、Git 或 AI 账号）
+
+1. 首次启动时点击「体验示例」，查看内置工程的架构图，再到「功能走读」点开一个功能，沿调用链查看对应源码。
+2. 点击「打开本地工程」并选择源码目录。ARC 只读扫描工程，生成本地 Tree-sitter 静态项目地图，支持符号搜索、1 跳调用关系、带行号的源码预览和编辑器跳转。
+
+未检测到 Git 时，ARC 会自动使用内置的 `.gitignore` 过滤规则。
+
+## 可选接入 AI 分析引擎
+
+在「设置与 AI 引擎」中选择本机 **OpenAI Codex CLI（≥ 0.163.0，推荐）** 或 **DeepSeek Harness（DSH ≥ 0.2.1-rc.2，可选）**。ARC 提供 Codex 安装引导，检测到 CLI 后可一键登录。ARC 自带 Node.js 运行时，使用原生 Codex CLI 分析无需另外安装 Node.js。
+
+接入后，可对冻结的源码快照执行只读架构分析与功能走读，也可选中组件、函数或步骤原位追问。功能子图按需生成，默认不会自动排队生成全仓子图。使用 AI 时，所选引擎的模型服务会接收分析所需的源码。
+
+## 工作台能力
+
+- **理解工程**涵盖「工程全貌」「功能走读」「工程资料」。阅读时可沿图中的源码依据跳转，也可将图表导出为 SVG 或高清 PNG。
+- **协作开发 Beta**是独立的按需工作区。在「需求与开发」中先分析需求，审阅并批准文件范围后再执行。
+
+## 从源码构建与开发
+
+源码开发需要 Node.js 22.13+。Windows x64 安装包和便携版输出到 `release/`，首次打包需要联网获取 Windows 打包工具。
 
 ```powershell
-# 类型检查
+npm ci
+npm start
 npm run typecheck
-
-# 生产构建（UI + 主进程 + preload + MCP 服务端）
 npm run build
-
-# 运行单元与集成测试（自动在 Windows 下补全 Git 路径）
 npm test
-
-# 按需打包 Windows 分发目录
 npm run package
 ```
-
-## 目录结构
-
-- `src/main/` — Electron 主进程与核心服务：
-  - `service.ts`：工作台核心门面（工程、快照、运行生命周期）
-  - `reading-service.ts`：原位阅读追问服务
-  - `overview-orchestrator.ts`：工程全貌初审、自动补查与子功能图编排
-  - `walkthrough-refresh.ts`：开发后同功能走读刷新协调器
-  - `project-io.ts`：演示工程、工程导出与手动结果导入
-  - `providers.ts`：本机引擎探测、Codex CLI 只读隔离与执行
-  - `dsh.ts` / `dsh-web.ts`：本机 DSH 检测与 Web 执行
-  - `reading-question.ts` / `prompt-context.ts`：预载冻结源码片段与上下文构建
-  - `mcp-bridge.ts` / `external-dispatch.ts`：Codex MCP 桥接与会话派发
-  - `engineering-service.ts` / `development-service.ts`：工程上下文与开发记录存储
-- `src/ui/` — React 工作台界面：
-  - `main.tsx`：工作台外壳与导航状态编排
-  - `CatalogSidebar.tsx` / `CanvasPane.tsx` / `DetailPane.tsx`：三栏阅读视图
-  - `SettingsModal.tsx` / `EntityFormModal.tsx` / `workbench-primitives.tsx`：设置弹窗、表单弹窗与基础组件
-  - `Architecture.tsx` / `FunctionChain.tsx` / `FeatureReading.tsx` / `ReadingQuestions.tsx`：架构、调用链、走读与原位问答组件
-- `contracts/` — 分析结果合同（`1.0`）与类型定义。
-- `tests/` — 单元与集成测试套件。
-
-## 边界说明
-
-- ARC 负责冻结源码、校验路径/行号/SHA-256 哈希、持久化与展示；源码引用校验通过不等于业务语义已经人工验收或运行验证。
-- 需求提交后先进行只读分析。审阅需求包并批准文件范围后，同一个任务才进入执行阶段。

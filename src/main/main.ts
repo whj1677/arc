@@ -1,6 +1,6 @@
 import { app, BrowserWindow, ipcMain, dialog, shell, clipboard } from 'electron';
 import path from 'node:path';
-import fs from 'node:fs';
+import fs, { existsSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { matchesUiUrl } from './ipc-origin';
 import { isValidCodexModel } from './codex-models';
@@ -27,6 +27,7 @@ async function enableExternal(mode:ExecutionMode,projectId:string){
 }
 if(process.env.ARC_DATA_DIR)app.setPath('userData',path.resolve(process.env.ARC_DATA_DIR));
 app.setName('Arc');
+if (process.platform === 'win32') app.setAppUserModelId('com.arc.desktop');
 function writeCrashLog(kind: string, error: unknown) {
   try {
     const file = path.join(app.getPath('userData'), 'logs', 'main-crash.log');
@@ -50,13 +51,16 @@ app.on('second-instance',()=>{window?.show();window?.focus();});
 app.whenReady().then(async()=>{
   if(!primaryInstance)return;
   const resources=app.getAppPath();
+  const iconPath = path.join(resources, 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
   try{service=new ArcService(app.getPath('userData'),resources,event=>{
     window?.webContents.send('arc:event',event.type==='run_event'?{type:'run_event',run_id:event.run_id}:event);
   });}
   catch(e){writeCrashLog('ArcService',e);dialog.showErrorBox('Arc 无法打开数据',(e as Error).message);app.quit();return;}
   bridge=new ArcMcpBridge(service,resources);
   void bridge.start();
-  window=new BrowserWindow({width:1440,height:900,minWidth:320,minHeight:560,title:'Arc · 工程理解工作台',backgroundColor:'#f4f6f2',show:false,webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
+  window=new BrowserWindow({width:1440,height:900,minWidth:320,minHeight:560,title:'Arc · 工程理解工作台',backgroundColor:'#f4f6f2',show:false,
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
+    webPreferences:{preload:path.join(__dirname,'preload.cjs'),contextIsolation:true,nodeIntegration:false,sandbox:true,webSecurity:true}});
   window.removeMenu();
   const notifyFocus = () => window?.webContents.send('arc:event', { type: 'window_focus' });
   window.on('focus', notifyFocus);

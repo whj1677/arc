@@ -1,33 +1,61 @@
-// Real Codex acceptance of opening the complete current repository from ARC.
+// Real Codex acceptance of opening a copy of the current source tree from ARC.
 // Run after build: node scripts/project-onboarding-ui.mjs
 // Uses the existing official login; consumes account usage, never runs in npm test.
 import {_electron as electron} from 'playwright';
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 const freshProject=process.env.ARC_VERIFY_NEW_PROJECT==='1';
-const root=path.resolve('.'),scratch=path.resolve(freshProject?'../.test-data/first-analysis-current':'../.test-data/project-onboarding');
+const appRoot=await fs.realpath(fileURLToPath(new URL('../',import.meta.url)));
+const scratch=path.join(appRoot,'.test-data',freshProject?'first-analysis-current':'project-onboarding');
+const root=path.join(scratch,'workspace');
 await fs.mkdir(scratch,{recursive:true});
+assert.equal(await fs.realpath(scratch),scratch,'Acceptance data must stay inside the repository .test-data directory.');
 const env={...process.env,ARC_DATA_DIR:path.join(scratch,'data')};delete env.ELECTRON_RUN_AS_NODE;
 if(freshProject)assert.equal(await fs.access(path.join(env.ARC_DATA_DIR,'arc.sqlite')).then(()=>true,()=>false),false,'Fresh-project acceptance requires an empty first-analysis data directory; it never reuses saved results.');
 let app,page;const errors=[];
 const read=()=>page.evaluate(()=>window.arc.invoke('data'));
+const navigation=()=>page.getByRole('complementary',{name:'ARC 工程工作台导航',exact:true});
+const navigate=name=>navigation().getByRole('navigation',{name:'主要导航',exact:true}).getByRole('button',{name,exact:true}).click();
+const workspaceButton=name=>page.locator('.workspace-bar').getByRole('button',{name,exact:true});
+async function copyWorkspace(){
+  // ARC rejects a project that contains its application data directory.
+  const files=execFileSync('git',['ls-files','--cached','--others','--exclude-standard','-z'],{cwd:appRoot,encoding:'utf8'});
+  await fs.rm(root,{recursive:true,force:true});
+  for(const relative of new Set(files.split('\0').filter(Boolean))){
+    const source=path.join(appRoot,relative),target=path.join(root,relative);
+    const entry=await fs.lstat(source).catch(error=>{if(error.code!=='ENOENT')throw error;});
+    if(!entry?.isFile())continue;
+    await fs.mkdir(path.dirname(target),{recursive:true});
+    await fs.copyFile(source,target);
+  }
+}
 async function launch(){
-  app=await electron.launch({args:[root],env,timeout:30000});page=await app.firstWindow();
+  app=await electron.launch({args:[appRoot],env,timeout:30000});page=await app.firstWindow();
   page.setDefaultTimeout(15000);page.on('pageerror',e=>errors.push(e.message));
-  await page.locator('header').first().waitFor();
+  await navigation().getByRole('button',{name:'设置与 AI 引擎',exact:true}).waitFor();
 }
 async function openProject(button,directory=root){
-  await page.getByRole('button',{name:'打开工程',exact:true}).click();
-  await page.getByLabel('本地工程绝对路径',{exact:true}).fill(directory);
+  const welcome=page.getByRole('button',{name:'打开本地工程',exact:true});
+  await (await welcome.isVisible()?welcome:navigation().getByRole('button',{name:'打开工程',exact:true})).click();
+  const dialog=page.getByRole('dialog',{name:'打开工程',exact:true});
+  const projectPath=dialog.getByLabel('本地工程绝对路径',{exact:true});
+  await projectPath.fill(directory);
   await page.screenshot({path:path.join(scratch,'open.png')});
   const submittedAt=Date.now();
-  if(button==='打开并分析')await page.getByLabel('本地工程绝对路径',{exact:true}).press('Enter');
-  else await page.getByRole('button',{name:button,exact:true}).click();
-  await page.locator('dialog').waitFor({state:'hidden',timeout:60000});
+  if(button==='打开并分析')await projectPath.press('Enter');
+  else await dialog.getByRole('button',{name:button,exact:true}).click();
+  await dialog.waitFor({state:'hidden',timeout:60000});
   await page.locator('.workspace').waitFor();
   return submittedAt;
+}
+async function openHistory(){
+  const expand=workspaceButton('展开详情');
+  if(await expand.isVisible())await expand.click();
+  await page.locator('.inspector-utilities').getByRole('button',{name:'历史',exact:true}).click();
 }
 async function waitRun(runId,timeout=900000,onPoll=async()=>{}){
   const start=Date.now();let logged=0;
@@ -128,8 +156,8 @@ async function researchJourney(){
   const original=data.explanations.find(e=>e.result.binding.project_id===project.project_id&&e.result.gaps.some(g=>g.question.includes('r-submit')&&g.gap_id.startsWith('overview-review-')));
   assert.ok(original,'This acceptance continues the real saved r-submit gap.');
   const originalJson=JSON.stringify(original),questionIds=data.questions.filter(q=>q.result_id===original.result_id).map(q=>q.question_id);
-  await page.getByRole('button',{name:'工程全貌',exact:true}).click();
-  await page.locator('.detail-tabs').getByRole('button',{name:'历史',exact:true}).click();
+  await navigate('工程全貌');
+  await openHistory();
   const historyIndex=data.explanations.filter(e=>e.scenario_id===original.scenario_id).reverse().findIndex(e=>e.result_id===original.result_id);
   await page.locator('.history-row').nth(historyIndex).click();
   await page.locator('.architecture-node').first().click();
@@ -178,6 +206,7 @@ async function researchJourney(){
   console.log(JSON.stringify({passed:true,newResearch,run:run.binding.run_id,original:original.result_id,result:revised.result_id,snapshot:revised.result.binding.source_snapshot_id,elapsedSeconds:(Date.parse(run.ended_at)-Date.parse(run.created_at))/1000,actualSourceReads:sourceReads.length,label:edge.label,kind:edge.kind,checks:['real automatic source investigation','only the rejected relation revised and independently rechecked','original graph and questions preserved','source citation opens','restart restores corrected relation']},null,2));
 }
 try{
+  await copyWorkspace();
   await launch();
   if(freshProject)await firstAnalysisJourney();
   else if(process.env.ARC_VERIFY_RESEARCH==='1')await researchJourney();
@@ -197,7 +226,7 @@ try{
   assert.ok(run);assert.equal(run.provider_id,'codex');assert.notEqual(run.origin,'mcp');assert.notEqual(run.status,'waiting_agent');
   const newAnalysis=!initialRuns.has(run.binding.run_id);console.log(newAnalysis?'Started a new real whole-project analysis.':'Reusing saved real whole-project analysis for UI regression.');
   if(newAnalysis){
-    assert.equal(await page.locator('.detail-tabs').getByRole('button',{name:'分析进度',exact:true}).count(),1);
+    await workspaceButton('分析进度').waitFor();
     await page.screenshot({path:path.join(scratch,'progress.png')});
   }
   data=await waitRun(run.binding.run_id);
@@ -220,14 +249,14 @@ try{
   assert.match(run.validation.semantic,/独立 Agent/);
   if(newAnalysis)assert.ok(elapsedSeconds<240,`First analysis including review took ${elapsedSeconds}s; target below 240s versus the 371s baseline.`);
   console.log(JSON.stringify({elapsedSeconds,rawBytes:Buffer.byteLength(raw),reviewedRelations:review.relations.length,excludedRelations:review.relations.filter(item=>item.verdict!=='supported').length,snapshot:run.binding.source_snapshot_id}));
-  await page.getByRole('button',{name:'工程全貌',exact:true}).click();
+  await navigate('工程全貌');
   await page.locator('.architecture-node').first().waitFor();
-  await page.locator('.detail-tabs').getByRole('button',{name:'历史',exact:true}).click();
+  await openHistory();
   const resultIndex=data.explanations.filter(e=>e.scenario_id===explanation.scenario_id).reverse().findIndex(e=>e.result_id===explanation.result_id);
   await page.locator('.history-row').nth(resultIndex).click();
   const nodeId=await page.locator('[data-component-id]').first().getAttribute('data-component-id');
   await page.locator('.architecture-node').first().click();
-  await page.getByRole('button',{name:'就这里提问',exact:true}).click();
+  await workspaceButton('提问').click();
   const question='这个组件负责什么？它和其他组件怎样协作？只解释已查证的主要职责，150字以内并给出源码依据。';
   let q=(await read()).questions.find(q=>q.result_id===explanation.result_id&&q.question===question&&q.answer);
   if(!q){
@@ -249,7 +278,7 @@ try{
   assert.ok(ipcEdge.evidence_ids.some(id=>explanation.result.evidence.some(e=>e.evidence_id===id&&/preload|main\.ts/.test(e.path))));
   await page.locator(`[data-edge-id="${ipcEdge.edge_id}"]`).focus();
   await page.locator(`[data-edge-id="${ipcEdge.edge_id}"]`).press('Enter');
-  await page.getByRole('button',{name:'就这里提问',exact:true}).click();
+  await workspaceButton('提问').click();
   const correction=(ipcEdge.kind==='sync_call'?'请纠正并核对这条关系：图中 IPC 被标成同步调用，但':'请核对这条关系：')+'我认为 ipcRenderer.invoke 返回 Promise。它实际怎样交接？收到成功是否表示分析结果已保存？200字以内，用源码依据说明，并指出原图的表述边界。';
   let corrected=(await read()).questions.find(item=>item.result_id===explanation.result_id&&item.question===correction&&item.answer);
   if(!corrected){
@@ -266,7 +295,7 @@ try{
   assert.equal((await read()).explanations.find(item=>item.result_id===explanation.result_id).result.edges.find(edge=>edge.edge_id===ipcEdge.edge_id).kind,ipcEdge.kind);
   await page.locator(`[data-question-id="${corrected.question_id}"] .question-answer`).waitFor();
   await page.screenshot({path:path.join(scratch,'correction.png')});
-  await page.getByRole('button',{name:'浏览功能总览',exact:true}).click();
+  await navigate('功能走读');
   await page.locator('.capability-card').first().waitFor();
   const firstFeature=await page.locator('.capability-card strong').first().innerText();
   await page.getByLabel('搜索工程功能',{exact:true}).fill(firstFeature);
@@ -297,4 +326,7 @@ try{
   console.log(JSON.stringify({passed:true,newAnalysis,project:project.project_id,result:explanation.result_id,question:q.question_id,correction:corrected.question_id,components:explanation.result.architecture.node_ids.length,features:explanation.result.feature_catalog.groups.reduce((n,g)=>n+g.node_ids.length,0),checks:['open and directly analyze the complete repository','real source-backed architecture and catalog','ask about a generated component in ARC','return from evidence','correction included in a real question with source-backed answer','feature search','reopen without duplicate analysis','browse only without a model','restart restores reading']},null,2));
   }
 }catch(error){if(page)await page.screenshot({path:path.join(scratch,'failure.png')}).catch(()=>{});throw error;}
-finally{await app?.close();}
+finally{
+  try{await app?.close();}
+  finally{await fs.rm(root,{recursive:true,force:true});}
+}
