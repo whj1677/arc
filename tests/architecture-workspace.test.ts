@@ -16,6 +16,7 @@ import { collectInScopeFileHashes, computeEvidenceFingerprint, detectWorkspaceGi
 import { architectureIpc } from '../src/main/architecture-ipc';
 import { ArcService } from '../src/main/service';
 import { ArcMcpBridge } from '../src/main/mcp-bridge';
+import { capture, workspaceGitDirectory } from '../src/main/snapshot';
 import { Store } from '../src/main/store';
 import { pruneUnreferencedSnapshots } from '../src/main/snapshot-gc';
 import { architectureMap } from '../src/ui/architecture-map';
@@ -292,6 +293,55 @@ test('non-Git projects use the default document branch',async t=>{
   assert.equal(state.isGit,false);
   assert.equal(state.branchKey,'default');
   assert.equal(state.dirty,false);
+});
+
+test('a portable Showcase inside a Git-ignored release directory remains a non-Git project', async t => {
+  const dir = await directory();
+  const parent = path.join(dir, 'parent');
+  const resources = path.join(parent, 'release', 'Arc-1.0.0-beta.1-win-x64', 'resources', 'app');
+  const root = path.join(resources, 'examples', 'showcase-demo');
+  const nested = path.join(parent, 'release', 'nested Git');
+  const trackedSubdir = path.join(parent, 'packages', 'app');
+  const storage = path.join(dir, 'arc-data');
+  let service: ArcService | undefined;
+  t.after(async () => {
+    if (service) { await service.shutdown(); service.store.close(); }
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  await fs.mkdir(nested, { recursive: true });
+  await fs.mkdir(trackedSubdir, { recursive: true });
+  await fs.writeFile(path.join(trackedSubdir, 'index.ts'), 'export const app = true;\n');
+  await fs.writeFile(path.join(parent, '.gitignore'), 'release/\n');
+  git(parent, 'init', '-b', 'parent-branch');
+  git(parent, 'add', '.gitignore');
+  git(parent, '-c', 'user.name=ARC Fixture', '-c', 'user.email=arc@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-m', 'Ignore release');
+  await fs.appendFile(path.join(parent, '.gitignore'), '# Dirty ancestor\n');
+  for (const name of ['showcase-demo', 'showcase']) {
+    await fs.cp(path.resolve('examples', name), path.join(resources, 'examples', name), { recursive: true });
+  }
+  git(nested, 'init', '-b', 'nested-branch');
+
+  assert.equal(await workspaceGitDirectory(root), null);
+  assert.equal(await workspaceGitDirectory(trackedSubdir), path.join(parent, '.git'));
+  assert.equal(await workspaceGitDirectory(nested), path.join(nested, '.git'));
+  const state = await detectWorkspaceGitState(root);
+  assert.equal(state.isGit, false);
+  assert.equal(state.branchKey, 'default');
+  assert.equal(state.dirty, false);
+  const live = await collectInScopeFileHashes(root);
+  const snapshot = await capture(root, 'portable-showcase', storage, '');
+  assert.equal(snapshot.commit, null);
+  assert.equal(snapshot.dirty, null);
+  assert.ok(Object.keys(live.file_hashes).length > 0);
+  assert.deepEqual(await collectInScopeFileHashes(root, undefined, true), live);
+  assert.deepEqual(live, await collectInScopeFileHashes(root, snapshot));
+
+  service = new ArcService(storage, resources);
+  const project = await service.loadDemo();
+  const doc = await service.getArchitectureDocument(project.project_id);
+  assert.equal(doc.branch_key, 'default');
+  assert.equal(doc.update_status, 'up_to_date');
+  assert.ok(doc.modules.length > 0);
 });
 
 test('branch seeding compares live source with frozen bytes, omits pending decisions from other branches',async t=>{

@@ -1,6 +1,7 @@
 // Real Codex acceptance of opening a copy of the current source tree from ARC.
 // Run after build: node scripts/project-onboarding-ui.mjs
 // Uses the existing official login; consumes account usage, never runs in npm test.
+// ARC_VERIFY_DEMO_ENTRYPOINTS=1 checks the demo entries without a model run.
 import {_electron as electron} from 'playwright';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
@@ -9,8 +10,13 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const freshProject=process.env.ARC_VERIFY_NEW_PROJECT==='1';
+const demoEntrypoints=process.env.ARC_VERIFY_DEMO_ENTRYPOINTS==='1';
 const appRoot=await fs.realpath(fileURLToPath(new URL('../',import.meta.url)));
-const scratch=path.join(appRoot,'.test-data',freshProject?'first-analysis-current':'project-onboarding');
+const testData=path.join(appRoot,'.test-data');
+await fs.mkdir(testData,{recursive:true});
+assert.equal(await fs.realpath(testData),testData,'Acceptance data must stay inside the repository .test-data directory.');
+const scratch=demoEntrypoints?await fs.mkdtemp(path.join(testData,'demo-entrypoints-')):
+  path.join(testData,freshProject?'first-analysis-current':'project-onboarding');
 const root=path.join(scratch,'workspace');
 await fs.mkdir(scratch,{recursive:true});
 assert.equal(await fs.realpath(scratch),scratch,'Acceptance data must stay inside the repository .test-data directory.');
@@ -51,6 +57,45 @@ async function openProject(button,directory=root){
   await dialog.waitFor({state:'hidden',timeout:60000});
   await page.locator('.workspace').waitFor();
   return submittedAt;
+}
+async function demoEntrypointJourney(){
+  const findDemo=scope=>scope.getByRole('button',{name:'体验示例',exact:true});
+  const picker=navigation().getByLabel('当前工程',{exact:true});
+  const diagram=page.getByRole('group',{name:'系统架构图',exact:true});
+  const lastDemoNode=diagram.locator('.architecture-node').nth(10);
+  await findDemo(page).waitFor();
+  assert.equal(await findDemo(page).count(),1,'Welcome must expose one demo button.');
+  await findDemo(page).click();
+  await lastDemoNode.waitFor();
+  const demoId=await picker.inputValue();
+
+  await openProject('仅打开');
+  const localId=await picker.inputValue();
+  assert.notEqual(localId,demoId);
+  await lastDemoNode.waitFor({state:'hidden'});
+  const menu=navigation().locator('.workbench-project-menu');
+  await menu.locator('summary').click();
+  await findDemo(menu).waitFor();
+  await page.screenshot({path:path.join(scratch,'demo-menu.png')});
+  await findDemo(menu).click();
+  await menu.locator('.workbench-menu-content').waitFor({state:'hidden'});
+  await lastDemoNode.waitFor();
+  assert.equal(await picker.inputValue(),demoId);
+
+  await picker.selectOption(localId);
+  await lastDemoNode.waitFor({state:'hidden'});
+  await navigation().getByRole('button',{name:'打开工程',exact:true}).click();
+  const dialog=page.getByRole('dialog',{name:'打开工程',exact:true});
+  await findDemo(dialog).waitFor();
+  await page.screenshot({path:path.join(scratch,'demo-dialog.png')});
+  await findDemo(dialog).click();
+  await dialog.waitFor({state:'hidden'});
+  await lastDemoNode.waitFor();
+  assert.equal(await picker.inputValue(),demoId);
+  assert.ok((await read()).runs.every(run=>run.provider_id==='demo'));
+  assert.deepEqual(await page.locator('.error-banner').allTextContents(),[]);
+  assert.deepEqual(errors,[]);
+  console.log(JSON.stringify({demoEntrypointsPassed:true,scratch}));
 }
 async function openHistory(){
   const expand=workspaceButton('展开详情');
@@ -206,9 +251,13 @@ async function researchJourney(){
   console.log(JSON.stringify({passed:true,newResearch,run:run.binding.run_id,original:original.result_id,result:revised.result_id,snapshot:revised.result.binding.source_snapshot_id,elapsedSeconds:(Date.parse(run.ended_at)-Date.parse(run.created_at))/1000,actualSourceReads:sourceReads.length,label:edge.label,kind:edge.kind,checks:['real automatic source investigation','only the rejected relation revised and independently rechecked','original graph and questions preserved','source citation opens','restart restores corrected relation']},null,2));
 }
 try{
-  await copyWorkspace();
+  if(demoEntrypoints){
+    await fs.mkdir(root);
+    await fs.writeFile(path.join(root,'index.js'),'export const localProject = true;\n');
+  }else await copyWorkspace();
   await launch();
-  if(freshProject)await firstAnalysisJourney();
+  if(demoEntrypoints)await demoEntrypointJourney();
+  else if(freshProject)await firstAnalysisJourney();
   else if(process.env.ARC_VERIFY_RESEARCH==='1')await researchJourney();
   else{
 
@@ -328,5 +377,5 @@ try{
 }catch(error){if(page)await page.screenshot({path:path.join(scratch,'failure.png')}).catch(()=>{});throw error;}
 finally{
   try{await app?.close();}
-  finally{await fs.rm(root,{recursive:true,force:true});}
+  finally{await fs.rm(demoEntrypoints?scratch:root,{recursive:true,force:true,maxRetries:5,retryDelay:100});}
 }

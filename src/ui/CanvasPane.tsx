@@ -347,7 +347,7 @@ export function CanvasPane({
 
       <ScrollPanel positions={reading.scroll} restoreKey={loadedKey + ':' + (result?.result_id || '')} onPosition={savePosition} name={`canvas-${reading.view}`}>
         {architectureCanvas && architectureSourceSwitcher}
-        {snapshot?.git_ignore_fallback && !project?.fictional && <p className="code-module-note">当前未检测到 Git，已使用内置 .gitignore 规则过滤快照</p>}
+        {snapshot?.git_ignore_fallback && !project?.fictional && <p className="code-module-note">已使用内置 .gitignore 规则过滤快照</p>}
         {editor?.loadError && !data.project_freshness?.[projectId]?.workspace_missing &&
           <div role="alert">架构加载失败 · {editor.loadError} <button onClick={() => void editor.load()}>重新加载</button></div>}
         {architectureResult && !analysisResult && (waitingMcp || running || latestRun?.status === 'failed') && (

@@ -14,6 +14,8 @@ type Props={
   onProject:(id:string)=>void;
   onHome:()=>void;
   onOpen:()=>void;
+  onDemo:()=>void;
+  pending?:boolean;
   onRebind:()=>void;
   onBuildConfig:()=>void;
   onRemove:()=>void;
@@ -39,7 +41,7 @@ function NavIcon({name}:{name:IconName}){
   </svg>;
 }
 
-export function WorkbenchNavigation({projects,projectId,active,collapsed,onToggleCollapse,onProject,onHome,onOpen,onRebind,onBuildConfig,onRemove,engineStatus,onSettings,onNavigate}:Props){
+export function WorkbenchNavigation({projects,projectId,active,collapsed,onToggleCollapse,onProject,onHome,onOpen,onDemo,pending,onRebind,onBuildConfig,onRemove,engineStatus,onSettings,onNavigate}:Props){
   const current=projects.find(project=>project.project_id===projectId);
   const [confirmRemove,setConfirmRemove]=React.useState(false);
   function projectAction(action:()=>void){
@@ -67,6 +69,7 @@ export function WorkbenchNavigation({projects,projectId,active,collapsed,onToggl
         <summary aria-label="工程操作" title="工程操作">⋯</summary>
         <div className="workbench-menu-content">
           <button onClick={()=>projectAction(onOpen)}>打开本地工程…</button>
+          <button disabled={pending} onClick={()=>projectAction(onDemo)}>体验示例</button>
           {current&&<>
             <button disabled={current.fictional} onClick={()=>projectAction(onRebind)}>重新绑定工程目录…</button>
             <button disabled={current.fictional} onClick={()=>projectAction(onBuildConfig)}>构建条件 / 宏</button>

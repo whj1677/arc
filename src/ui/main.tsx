@@ -775,6 +775,12 @@ function App() {
       value: emptyEntrance.current === 'overview' ? overviewLanding : { ...overviewLanding, entrance: 'walk', view: 'timeline' } };
   }
 
+  function startDemo() {
+    if (pending) return;
+    setPending(true);
+    void action(openDemo).finally(() => setPending(false));
+  }
+
   useEffect(() => {
     if (removingProject.current && projectId !== removingProject.current) removingProject.current = '';
   }, [projectId]);
@@ -2020,6 +2026,8 @@ function App() {
           if (p) void chooseProject(p);
         }}
         onOpen={() => openModal('open')}
+        onDemo={startDemo}
+        pending={pending}
         onHome={showWelcome}
         engineStatus={engineStatus}
         onRebind={() => void action(rebindProject)}
@@ -2065,10 +2073,7 @@ function App() {
             <p>浏览工程结构、调用关系与源码依据。无需配置 AI 即可开始阅读。</p>
             <div className="row">
               <button className="primary" onClick={() => openModal('open')}>打开本地工程</button>
-              <button disabled={pending} onClick={() => {
-                setPending(true);
-                void action(openDemo).finally(() => setPending(false));
-              }}>体验示例</button>
+              <button disabled={pending} onClick={startDemo}>体验示例</button>
               <button className="quiet" onClick={() => void restoreEngineering()}>恢复工程记录</button>
             </div>
             {!!data.projects.length && <section className="welcome-recent">
@@ -2512,6 +2517,7 @@ function App() {
               formQuestion={formQuestion}
               setFormQuestion={setFormQuestion}
               onCancel={() => setModal('')}
+              onDemo={startDemo}
               onSubmit={submitForm}
               action={action}
             />

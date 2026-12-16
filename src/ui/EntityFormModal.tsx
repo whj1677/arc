@@ -20,6 +20,7 @@ export interface EntityFormModalProps {
   formQuestion: string;
   setFormQuestion: (value: string) => void;
   onCancel: () => void;
+  onDemo: () => void;
   onSubmit: (event: React.FormEvent, analyze?: boolean) => Promise<void>;
   action: <T>(fn: () => Promise<T>, message?: string) => Promise<T | undefined>;
 }
@@ -37,6 +38,7 @@ export function EntityFormModal({
   formQuestion,
   setFormQuestion,
   onCancel,
+  onDemo,
   onSubmit,
   action,
 }: EntityFormModalProps) {
@@ -154,6 +156,14 @@ export function EntityFormModal({
       )}
 
       <div className="row end">
+        {modal === 'open' && (
+          <button type="button" className="secondary" disabled={pending} onClick={() => {
+            onCancel();
+            onDemo();
+          }}>
+            体验示例
+          </button>
+        )}
         <button type="button" disabled={pending} onClick={onCancel}>
           取消
         </button>

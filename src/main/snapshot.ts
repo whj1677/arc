@@ -141,9 +141,9 @@ export async function ignoredByGit(root:string, strictGit = false):Promise<GitIg
     const {stdout}=await exec(await locate('git'),['--no-optional-locks','-c','core.fsmonitor=false','-C',root,'ls-files','--others','--ignored','--exclude-standard','--directory','-z'],{windowsHide:true,timeout:10000,maxBuffer:8*1024*1024});
     for(const entry of stdout.split('\0').filter(Boolean))gitIgnored.add(entry.replace(/\/$/,''));
   } catch (error) {
-    const {code}=error as {code?:string|number};
+    const {code,stderr}=error as {code?:string|number;stderr?:string};
     if(!strictGit&&code==='ENOENT')return builtinGitIgnore(root);
-    // Non-worktrees and roots inside an ignored parent can both exit 128.
+    if(code===128&&/directory entry not superset of prefix/i.test(stderr??''))return builtinGitIgnore(root);
     if(strictGit||code!==128)throw error;
   }
   return {isIgnored:file=>gitIgnored.has(file),fallback:false};
@@ -192,9 +192,10 @@ export async function workspaceFiles(root:string, snapshot?:Snapshot) {
 }
 
 export async function workspaceGitDirectory(root:string,options?:{allowMissingGit?:boolean}):Promise<string|null> {
+  const git=async (...args:string[])=>exec(await locate('git'),['-C',root,...args],{windowsHide:true,timeout:10000});
+  let stdout:string;
   try {
-    const {stdout}=await exec(await locate('git'),['-C',root,'rev-parse','--git-common-dir'],{windowsHide:true,timeout:10000});
-    return path.resolve(root,stdout.trim());
+    ({stdout}=await git('rev-parse','--git-common-dir','--show-prefix'));
   } catch(error) {
     const failure=error as NodeJS.ErrnoException&{stderr?:string};
     if(failure.stderr?.includes('not a git repository')){
@@ -216,6 +217,16 @@ export async function workspaceGitDirectory(root:string,options?:{allowMissingGi
       throw Error('检测到 Git 工作区，但当前 ARC 启动环境的 PATH 找不到 Git。请让 Git 可从终端执行，再重新启动 ARC。');
     }
   }
+  const [gitCommonDir,prefix]=stdout.split(/\r?\n/);
+  if(prefix){
+    try {
+      await git('check-ignore','-q','.');
+      return null;
+    } catch(error) {
+      if((error as {code?:number}).code!==1)throw error;
+    }
+  }
+  return path.resolve(root,gitCommonDir);
 }
 
 export async function bindWorkspaceCompletion(workspacePath:string):Promise<CompletionBinding> {
@@ -238,6 +249,7 @@ export async function capture(rootPath: string, projectId: string, storage: stri
   if (inside(root, path.resolve(storage))) throw new Error('工程范围包含 Arc 数据目录；请选择更精确的工程子目录。');
   const snapshotId = id('source'), destination = path.join(storage, 'snapshots', snapshotId);
   const files: SourceFile[] = [], excluded: {path:string;reason:string}[] = [];
+  const gitDirectory=await workspaceGitDirectory(root,{allowMissingGit:true});
   const gitIgnored=await ignoredByGit(root);
   let total = 0;
   const abort = () => { if (signal?.aborted) throw new Error('索引已取消，未发布不完整快照'); };
@@ -318,7 +330,13 @@ export async function capture(rootPath: string, projectId: string, storage: stri
   await verify(root);
   if (observed.size !== files.length) throw new Error('捕获期间文件清单变化，请重试');
   let commit: string|null=null, dirty: string|null=null;
-  try { commit = (await exec(await locate('git'),['-C',root,'rev-parse','HEAD'],{windowsHide:true,timeout:5000})).stdout.trim(); dirty = (await exec(await locate('git'),['--no-optional-locks','-C',root,'status','--porcelain=v1','--untracked-files=normal'],{windowsHide:true,timeout:5000,maxBuffer:1024*1024})).stdout.trim(); } catch { /* A non-Git project is valid; identity is not guessed. */ }
+  if(gitDirectory){
+    try {
+      const git=await locate('git');
+      commit=(await exec(git,['-C',root,'rev-parse','HEAD'],{windowsHide:true,timeout:5000})).stdout.trim();
+      dirty=(await exec(git,['--no-optional-locks','-C',root,'status','--porcelain=v1','--untracked-files=normal'],{windowsHide:true,timeout:5000,maxBuffer:1024*1024})).stdout.trim();
+    } catch { /* Git metadata is optional, including when HEAD does not yet exist. */ }
+  }
   const snapshot: Snapshot = {source_snapshot_id:snapshotId,project_id:projectId,captured_at:now(),root_path:root,files,excluded,fingerprint:sha(JSON.stringify([files.map(f=>[f.path,f.content_sha256]),buildConfig])),commit,dirty,build_config:buildConfig,consistency:'verified'};
   if(gitIgnored.fallback)snapshot.git_ignore_fallback=true;
   await fs.mkdir(destination,{recursive:true});
