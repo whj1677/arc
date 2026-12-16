@@ -185,8 +185,11 @@ test('RequirementComposer settings and prompt refinement', async t => {
     await fs.cp('examples/development-fixture',workspace,{recursive:true});
     const page = await app.firstWindow();
     page.setDefaultTimeout(15000);
-    await page.getByRole('button',{name:'打开工程',exact:true}).click();
-    await page.getByLabel('本地工程绝对路径').fill(workspace);
+    await page.getByRole('button',{name:'打开本地工程',exact:true}).click();
+    const pathField = page.getByLabel('本地工程绝对路径');
+    await pathField.fill('  ""  ');
+    assert.ok(await page.getByRole('button',{name:'仅打开',exact:true}).isDisabled());
+    await pathField.fill(`  "${workspace}"  `);
     await page.getByRole('button',{name:'仅打开',exact:true}).click();
     await page.getByRole('dialog').waitFor({state:'hidden'});
     await page.getByRole('navigation',{name:'主要导航'}).getByRole('button',{name:'需求与开发'}).click();
@@ -205,7 +208,7 @@ test('RequirementComposer settings and prompt refinement', async t => {
       assert.equal(await quick.locator('option:checked').textContent(),'默认（fixture-sol）');
       await quick.selectOption('fixture-astra');
       await form.getByRole('button',{name:'连接设置'}).click();
-      const dialog=page.getByRole('dialog',{name:'连接 Agent'});
+      const dialog=page.getByRole('dialog',{name:'设置与 AI 引擎'});
       const model=dialog.getByRole('combobox',{name:'Codex 模型',exact:true});
       const effort=dialog.getByRole('combobox',{name:'Codex 推理强度'});
       assert.equal(await model.locator('option:checked').textContent(),'Fixture Astra');

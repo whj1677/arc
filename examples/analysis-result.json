@@ -89,7 +89,8 @@
       ],
       "evidence_ids": [
         "ev-handler-call",
-        "ev-ack"
+        "ev-ack",
+        "ev-handler-def"
       ],
       "execution_context": {
         "kind": "caller",
@@ -102,6 +103,17 @@
         "evidence_ids": [
           "ev-handler-call",
           "ev-apply"
+        ]
+      },
+      "function_details": {
+        "symbol": "c:handle_config_request",
+        "signature": "config_ack handle_config_request(const device_config *requested)",
+        "definition_evidence_id": "ev-handler-def",
+        "parameter_io_ids": [
+          "io-request"
+        ],
+        "return_io_ids": [
+          "io-ack"
         ]
       }
     },
@@ -162,6 +174,17 @@
         "evidence_ids": [
           "ev-handler-call",
           "ev-apply"
+        ]
+      },
+      "function_details": {
+        "symbol": "c:config_apply",
+        "signature": "config_apply_result config_apply(const device_config *requested)",
+        "definition_evidence_id": "ev-apply",
+        "parameter_io_ids": [
+          "io-apply-request"
+        ],
+        "return_io_ids": [
+          "io-apply-result"
         ]
       }
     },
@@ -281,6 +304,17 @@
         "evidence_ids": [
           "ev-handler-call",
           "ev-apply"
+        ]
+      },
+      "function_details": {
+        "symbol": "c:try_queue_config",
+        "signature": "bool try_queue_config(config_snapshot snapshot)",
+        "definition_evidence_id": "ev-send",
+        "parameter_io_ids": [
+          "io-send-snapshot"
+        ],
+        "return_io_ids": [
+          "io-send-result"
         ]
       }
     },
@@ -575,6 +609,17 @@
         "evidence_ids": [
           "ev-storage"
         ]
+      },
+      "function_details": {
+        "symbol": "c:queue_receive_config",
+        "signature": "bool queue_receive_config(config_snapshot *snapshot)",
+        "definition_evidence_id": "ev-receive",
+        "parameter_io_ids": [
+          "io-receive-target"
+        ],
+        "return_io_ids": [
+          "io-receive-result"
+        ]
       }
     },
     {
@@ -618,6 +663,15 @@
         "evidence_ids": [
           "ev-storage"
         ]
+      },
+      "function_details": {
+        "symbol": "c:storage_task_step",
+        "signature": "bool storage_task_step(void)",
+        "definition_evidence_id": "ev-storage",
+        "parameter_io_ids": [],
+        "return_io_ids": [
+          "io-storage-step-result"
+        ]
       }
     },
     {
@@ -660,6 +714,7 @@
         }
       ],
       "claim_ids": [
+        "claim-storage-call",
         "claim-storage-unknown"
       ],
       "evidence_ids": [
@@ -677,6 +732,15 @@
         "evidence_ids": [
           "ev-storage"
         ]
+      },
+      "function_details": {
+        "symbol": "c:config_write_record",
+        "signature": "void config_write_record(const config_snapshot *snapshot)",
+        "definition_evidence_id": "ev-storage-declaration",
+        "parameter_io_ids": [
+          "io-write-snapshot"
+        ],
+        "return_io_ids": []
       }
     }
   ],
@@ -901,7 +965,8 @@
         "未提供请求从串口、网络或其他入口进入本函数的实现。"
       ],
       "evidence_ids": [
-        "ev-handler-call"
+        "ev-handler-call",
+        "ev-handler-def"
       ],
       "targets": {
         "node_ids": [
@@ -1377,6 +1442,17 @@
       "content_sha256": "d02cd07902e562c7233a6f7faf2e7c3c4bfa199d332ec03e2e5566f30df9210a",
       "role": "context",
       "note": "样例不含 RTOS 同步、实际调度和具体存储实现。"
+    },
+    {
+      "evidence_id": "ev-handler-def",
+      "source_snapshot_id": "snapshot-demo-a",
+      "path": "src/protocol.c",
+      "line_start": 4,
+      "line_end": 13,
+      "content_sha256": "d0ead84350550e80ee7c2e36bd790fbd90aaef0eca426969d851f40daa455ed7",
+      "role": "definition",
+      "note": "完整请求处理函数，包含配置调用和两种 ACK 应答。",
+      "symbol_id": "c:handle_config_request"
     }
   ],
   "gaps": [
@@ -1432,6 +1508,528 @@
       ],
       "evidence_ids": [
         "ev-ack"
+      ]
+    }
+  ],
+  "reading_guide": {
+    "steps": [
+      {
+        "id": "step-req",
+        "title": "接收配置请求",
+        "actor": "协议入口",
+        "text": "handle_config_request 将 requested 原样传给 config_apply。",
+        "outcome": "等待配置应用结果",
+        "detail": "请求从哪里来、由哪个线程处理，当前快照没有给出。",
+        "node_ids": [
+          "node-handler"
+        ],
+        "evidence_ids": [
+          "ev-handler-call",
+          "ev-handler-def",
+          "ev-types"
+        ]
+      },
+      {
+        "id": "step-ram",
+        "title": "校验并更新 RAM",
+        "actor": "配置应用",
+        "text": "检查请求指针和间隔字段 interval_ms，复制有效配置并递增版本号。",
+        "outcome": "把新版本号和当前配置打包成快照",
+        "detail": "若 requested 为空或 interval_ms 为零，函数直接返回 {false, false}，跳过写入和投递。",
+        "node_ids": [
+          "node-apply",
+          "node-ram"
+        ],
+        "evidence_ids": [
+          "ev-ram-write",
+          "ev-apply",
+          "ev-types"
+        ]
+      },
+      {
+        "id": "step-enqueue",
+        "title": "尝试投递快照",
+        "actor": "单槽队列",
+        "text": "槽空时复制快照并占用槽位。槽满时保留原快照，拒绝本次投递。",
+        "outcome": "queued 记录投递结果，RAM 更新仍然保留",
+        "detail": "若初始槽为空，连续下发两次有效配置且中间没有消费，队列保留第一份快照，RAM 已经是第二份配置。",
+        "node_ids": [
+          "node-send",
+          "node-queue"
+        ],
+        "evidence_ids": [
+          "ev-send",
+          "ev-queue-write",
+          "ev-apply-send",
+          "ev-ram-write"
+        ]
+      },
+      {
+        "id": "step-ack",
+        "title": "根据 RAM 状态应答",
+        "actor": "协议入口",
+        "text": "只检查 ram_applied，为真时返回 ACK_OK，否则返回 ACK_REJECTED。",
+        "outcome": "有效请求在队列已满时仍收到 ACK_OK",
+        "detail": "返回值没有反映 queued。仅凭 ACK_OK 无法确认这份配置会被消费或持久化。",
+        "node_ids": [
+          "node-handler",
+          "node-ack-decision",
+          "node-ack-ok"
+        ],
+        "evidence_ids": [
+          "ev-ack",
+          "ev-apply-send",
+          "ev-send"
+        ]
+      },
+      {
+        "id": "step-dequeue",
+        "title": "取出快照并清槽",
+        "actor": "存储消费任务",
+        "text": "storage_task_step 传入局部变量的地址，请队列复制待处理的快照。",
+        "outcome": "取到快照后释放槽位，队列为空则本轮返回 false",
+        "detail": "queue_receive_config 在存储调用前就清除了 slot_full。这里无法确定两轮消费之间的间隔。",
+        "node_ids": [
+          "node-storage",
+          "node-receive",
+          "node-queue"
+        ],
+        "evidence_ids": [
+          "ev-storage-receive",
+          "ev-receive",
+          "ev-queue-read",
+          "ev-fixture-limits"
+        ]
+      },
+      {
+        "id": "step-write",
+        "title": "调用外部存储接口",
+        "actor": "存储消费任务",
+        "text": "将取出的快照地址传给 config_write_record。",
+        "outcome": "调用正常返回后，storage_task_step 返回 true",
+        "detail": "头文件只声明了 void 接口。缺少后端实现，无法确认写入介质、完成条件和失败处理。",
+        "node_ids": [
+          "node-write"
+        ],
+        "evidence_ids": [
+          "ev-storage-call",
+          "ev-storage-declaration"
+        ]
+      }
+    ],
+    "roles": [
+      {
+        "id": "role-protocol",
+        "title": "协议入口",
+        "duty": "接收配置指针，根据 RAM 应用状态选择 ACK。",
+        "files": [
+          "src/protocol.c",
+          "include/config.h"
+        ],
+        "evidence_ids": [
+          "ev-handler-def",
+          "ev-types"
+        ]
+      },
+      {
+        "id": "role-config",
+        "title": "配置应用",
+        "duty": "检查输入，更新 RAM 和版本号，再尝试投递快照。",
+        "files": [
+          "src/config_apply.c",
+          "include/config.h"
+        ],
+        "evidence_ids": [
+          "ev-apply",
+          "ev-types"
+        ]
+      },
+      {
+        "id": "role-queue",
+        "title": "单槽队列",
+        "duty": "最多保留一份待取快照。槽满时拒绝覆盖，取出后释放槽位。",
+        "files": [
+          "src/queue.c"
+        ],
+        "evidence_ids": [
+          "ev-send",
+          "ev-receive"
+        ]
+      },
+      {
+        "id": "role-storage",
+        "title": "存储消费任务",
+        "duty": "每次尝试获取一份快照，成功后调用存储接口。调度入口未知。",
+        "files": [
+          "src/storage_task.c",
+          "include/config.h"
+        ],
+        "evidence_ids": [
+          "ev-storage",
+          "ev-storage-declaration",
+          "ev-fixture-limits"
+        ]
+      }
+    ],
+    "handoffs": [
+      {
+        "id": "handoff-request",
+        "from": "role-protocol",
+        "to": "role-config",
+        "label": "提交配置",
+        "kind": "同步调用",
+        "send": "请求配置指针 requested",
+        "receive": "待校验的间隔和启用标志",
+        "detail": "config_apply 返回 ram_applied 和 queued，协议入口只读取前者。",
+        "evidence_ids": [
+          "ev-handler-call",
+          "ev-apply",
+          "ev-ack",
+          "ev-types"
+        ]
+      },
+      {
+        "id": "handoff-enqueue",
+        "from": "role-config",
+        "to": "role-queue",
+        "label": "投递配置快照",
+        "kind": "按值传递",
+        "send": "版本号和已生效的配置",
+        "receive": "一份 config_snapshot 副本",
+        "detail": "try_queue_config 在槽满时返回 false，调用方保留新的 RAM 配置。",
+        "evidence_ids": [
+          "ev-ram-write",
+          "ev-apply-send",
+          "ev-send"
+        ]
+      },
+      {
+        "id": "handoff-dequeue",
+        "from": "role-queue",
+        "to": "role-storage",
+        "label": "交付待写快照",
+        "kind": "出队复制",
+        "send": "单槽内待消费的快照",
+        "receive": "调用方局部变量 snapshot",
+        "detail": "存储任务主动调用 queue_receive_config。箭头表示快照的流向，只有取出成功才继续写入。",
+        "evidence_ids": [
+          "ev-queue-read",
+          "ev-storage-receive",
+          "ev-storage-call"
+        ]
+      }
+    ],
+    "files": [
+      {
+        "path": "src/protocol.c",
+        "title": "请求入口与应答",
+        "description": "接收应用结果，选择 ACK。",
+        "detail": "可对照调用点和应答分支，核实条件只读取 ram_applied。",
+        "step_ids": [
+          "step-req",
+          "step-ack"
+        ],
+        "evidence_ids": [
+          "ev-handler-def",
+          "ev-handler-call",
+          "ev-ack"
+        ]
+      },
+      {
+        "path": "src/config_apply.c",
+        "title": "配置校验与生效",
+        "description": "先更新运行时配置，再提交快照。",
+        "detail": "两个返回字段分别记录内存和队列的结果，投递失败不会回滚 RAM。",
+        "step_ids": [
+          "step-ram",
+          "step-enqueue",
+          "step-ack"
+        ],
+        "evidence_ids": [
+          "ev-apply",
+          "ev-ram-write",
+          "ev-apply-send"
+        ]
+      },
+      {
+        "path": "src/queue.c",
+        "title": "单槽收发",
+        "description": "用占用标志控制快照的写入和取出。",
+        "detail": "入队遇满直接返回，出队成功才清槽。这里没有并发同步实现。",
+        "step_ids": [
+          "step-enqueue",
+          "step-dequeue"
+        ],
+        "evidence_ids": [
+          "ev-send",
+          "ev-queue-write",
+          "ev-receive",
+          "ev-queue-read"
+        ]
+      },
+      {
+        "path": "src/storage_task.c",
+        "title": "单轮消费",
+        "description": "从队列接收快照并发起存储调用。",
+        "detail": "队列为空时提前返回。取出成功后才会把局部快照的地址交给存储接口。",
+        "step_ids": [
+          "step-dequeue",
+          "step-write"
+        ],
+        "evidence_ids": [
+          "ev-storage",
+          "ev-storage-receive",
+          "ev-storage-call"
+        ]
+      },
+      {
+        "path": "include/config.h",
+        "title": "配置类型与存储声明",
+        "description": "定义配置、快照、应用结果和应答枚举，声明存储接口。",
+        "detail": "config_write_record 的返回类型为 void，声明没有说明如何报告写入失败。",
+        "step_ids": [
+          "step-req",
+          "step-ram",
+          "step-ack",
+          "step-write"
+        ],
+        "evidence_ids": [
+          "ev-types",
+          "ev-storage-declaration"
+        ]
+      }
+    ],
+    "paths": [
+      {
+        "id": "path-config-request",
+        "label": "配置请求与 ACK 应答路径",
+        "entry": "handle_config_request",
+        "intro": "沿有效请求追踪 RAM 更新和入队结果，查看队列已满时为何仍会返回 ACK_OK。",
+        "boundary": "到协议函数返回为止。无效请求直接被拒绝，成功应答也无法保证后续持久化。",
+        "step_ids": [
+          "step-req",
+          "step-ram",
+          "step-enqueue",
+          "step-ack"
+        ],
+        "lanes": [],
+        "failure_ids": [],
+        "role_ids": [
+          "role-protocol",
+          "role-config",
+          "role-queue"
+        ],
+        "handoff_ids": [
+          "handoff-request",
+          "handoff-enqueue"
+        ],
+        "files": [
+          "src/protocol.c",
+          "src/config_apply.c",
+          "src/queue.c",
+          "include/config.h"
+        ]
+      },
+      {
+        "id": "path-storage-consume",
+        "label": "异步队列消费与存储路径",
+        "entry": "storage_task_step",
+        "intro": "从一次独立的消费尝试开始，跟随队列中已有的快照到达存储接口。",
+        "boundary": "队列为空时本轮结束。调度入口和存储实现缺失，无法确定它与某次 ACK 的时间关系或落盘结果。",
+        "step_ids": [
+          "step-dequeue",
+          "step-write"
+        ],
+        "lanes": [],
+        "failure_ids": [],
+        "role_ids": [
+          "role-queue",
+          "role-storage"
+        ],
+        "handoff_ids": [
+          "handoff-dequeue"
+        ],
+        "files": [
+          "src/queue.c",
+          "src/storage_task.c",
+          "include/config.h"
+        ]
+      }
+    ]
+  },
+  "function_walkthroughs": [
+    {
+      "id": "fw-config-ack",
+      "label": "配置下发与应答调用链",
+      "trigger": "调用 handle_config_request 提交一份设备配置。",
+      "entry_node_id": "node-handler",
+      "boundary": "主线跟随有效请求直到协议入口作出应答。入队失败也会返回 ACK_OK，存储消费由独立入口触发。",
+      "evidence_ids": [
+        "ev-handler-def",
+        "ev-apply",
+        "ev-send",
+        "ev-ack"
+      ],
+      "steps": [
+        {
+          "id": "enter-request",
+          "kind": "entry",
+          "from_node_id": null,
+          "to_node_id": "node-handler",
+          "text": "接收配置请求",
+          "input": "const device_config *requested",
+          "output": "将请求指针交给配置应用函数",
+          "condition": "外部调用来源未知。",
+          "evidence_ids": [
+            "ev-handler-def",
+            "ev-types"
+          ]
+        },
+        {
+          "id": "call-apply",
+          "kind": "call",
+          "from_node_id": "node-handler",
+          "to_node_id": "node-apply",
+          "text": "调用 config_apply 校验请求",
+          "input": "requested",
+          "output": "无效时直接返回 {false, false}，有效时继续更新 RAM",
+          "condition": "指针为空或 interval_ms 为零时，入口最终返回 ACK_REJECTED。",
+          "evidence_ids": [
+            "ev-handler-call",
+            "ev-apply",
+            "ev-ack"
+          ]
+        },
+        {
+          "id": "update-ram",
+          "kind": "work",
+          "from_node_id": "node-apply",
+          "to_node_id": "node-apply",
+          "text": "复制配置并递增版本号",
+          "input": "*requested 和当前 ram_revision",
+          "output": "快照 {ram_revision, runtime_config}",
+          "condition": "requested 非空且 interval_ms 不为零。",
+          "evidence_ids": [
+            "ev-ram-write",
+            "ev-apply"
+          ]
+        },
+        {
+          "id": "call-send",
+          "kind": "call",
+          "from_node_id": "node-apply",
+          "to_node_id": "node-send",
+          "text": "按值调用 try_queue_config",
+          "input": "config_snapshot snapshot",
+          "output": "槽空时保存副本并置满，槽满时保留原快照",
+          "condition": "RAM 已更新。",
+          "evidence_ids": [
+            "ev-apply-send",
+            "ev-send",
+            "ev-queue-write"
+          ]
+        },
+        {
+          "id": "return-send",
+          "kind": "return",
+          "from_node_id": "node-send",
+          "to_node_id": "node-apply",
+          "text": "返回本次入队结果",
+          "input": "slot_full 的原始状态",
+          "output": "queued 为 true 表示投递成功，false 表示槽已满",
+          "condition": "槽满时不会撤销 RAM 更新。",
+          "evidence_ids": [
+            "ev-send",
+            "ev-apply-send"
+          ]
+        },
+        {
+          "id": "return-apply",
+          "kind": "return",
+          "from_node_id": "node-apply",
+          "to_node_id": "node-handler",
+          "text": "返回应用结果，入口根据 ram_applied 应答",
+          "input": "ram_applied = true，queued 取决于投递结果",
+          "output": "config_apply 返回 {true, queued}，入口返回 ACK_OK",
+          "condition": "有效请求即使 queued 为 false 也走成功分支。",
+          "evidence_ids": [
+            "ev-apply-send",
+            "ev-ack",
+            "ev-types"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "fw-storage-step",
+      "label": "异步存储消费调用链",
+      "trigger": "外部调用 storage_task_step 尝试消费一份快照。",
+      "entry_node_id": "node-storage",
+      "boundary": "只覆盖单次消费到发起存储调用。任务调度和 config_write_record 的实现均未提供。",
+      "evidence_ids": [
+        "ev-storage",
+        "ev-receive",
+        "ev-storage-declaration",
+        "ev-fixture-limits"
+      ],
+      "steps": [
+        {
+          "id": "enter-storage",
+          "kind": "entry",
+          "from_node_id": null,
+          "to_node_id": "node-storage",
+          "text": "开始一轮消费",
+          "input": "无参数",
+          "output": "为接收快照准备局部变量 snapshot",
+          "condition": "调用者和调度周期未知。",
+          "evidence_ids": [
+            "ev-storage",
+            "ev-fixture-limits"
+          ]
+        },
+        {
+          "id": "call-receive",
+          "kind": "call",
+          "from_node_id": "node-storage",
+          "to_node_id": "node-receive",
+          "text": "调用 queue_receive_config 尝试取出快照",
+          "input": "输出地址 &snapshot",
+          "output": "槽内有数据时复制 pending_snapshot 并清槽",
+          "condition": "调用方传入有效地址。",
+          "evidence_ids": [
+            "ev-storage-receive",
+            "ev-receive",
+            "ev-queue-read"
+          ]
+        },
+        {
+          "id": "return-receive",
+          "kind": "return",
+          "from_node_id": "node-receive",
+          "to_node_id": "node-storage",
+          "text": "返回是否成功取出快照",
+          "input": "槽位占用状态",
+          "output": "成功返回 true，快照已复制到调用方。空槽返回 false",
+          "condition": "若返回 false，storage_task_step 立即返回 false。",
+          "evidence_ids": [
+            "ev-receive",
+            "ev-storage-receive"
+          ]
+        },
+        {
+          "id": "call-write",
+          "kind": "call",
+          "from_node_id": "node-storage",
+          "to_node_id": "node-write",
+          "text": "调用 config_write_record 提交快照",
+          "input": "已取出快照的地址 &snapshot",
+          "output": "接口返回类型为 void。调用正常返回后，本轮返回 true，写入结果未知",
+          "condition": "仅在成功取出快照后调用。",
+          "evidence_ids": [
+            "ev-storage-call",
+            "ev-storage-declaration"
+          ]
+        }
       ]
     }
   ]

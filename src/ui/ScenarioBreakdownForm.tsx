@@ -13,17 +13,25 @@ export function ScenarioBreakdownForm({ feature, saving, setSaving, onAdded, onC
   const [proposals, setProposals] = useState<ScenarioProposal[]>();
   const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   const firstAdded = useRef('');
 
   useEffect(() => {
     let open = true;
+    let running = true;
+    setError('');
+    setSelected([]);
+    setProposals(undefined);
     window.arc.invoke<ScenarioBreakdownResult>('feature_breakdown', { feature_id: feature.feature_id }).then(result => {
       if (!open) return;
       setProposals(result.proposals);
       setSelected(result.proposals.map(item => item.title));
-    }).catch((e: Error) => { if (open) setError(e.message); });
-    return () => { open = false; };
-  }, [feature.feature_id]);
+    }).catch((e: Error) => { if (open) setError(e.message); }).finally(() => { running = false; });
+    return () => {
+      open = false;
+      if (running) void window.arc.invoke('feature_breakdown_cancel', { feature_id: feature.feature_id }).catch(console.error);
+    };
+  }, [feature.feature_id, attempt]);
 
   async function addSelected(event: React.FormEvent) {
     event.preventDefault();
@@ -66,6 +74,7 @@ export function ScenarioBreakdownForm({ feature, saving, setSaving, onAdded, onC
       ))}
       <div className="row end">
         <button type="button" disabled={saving} onClick={onClose}>取消</button>
+        {error && !proposals && <button type="button" onClick={() => setAttempt(value => value + 1)}>重试</button>}
         <button className="primary" type="submit" disabled={saving || !selected.length}>
           {saving ? '正在加入…' : `加入所选子场景（${selected.length}）`}
         </button>

@@ -1,0 +1,47 @@
+dialog[open]:has(> .agent-settings) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.settings-body.agent-settings {
+  overflow: auto;
+  scroll-padding-top: 64px;
+}
+
+.settings-feedback {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-xs);
+}
+
+.settings-feedback p {
+  margin: 0;
+  font-size: 13px;
+}
+
+.engine-guide,
+.login-fallback {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.engine-guide {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.engine-guide p { margin: 0; }
+.engine-guide a { color: var(--accent-hover); }
+.engine-guide code { user-select: text; }
+.engine-guide button { min-height: 30px; padding: 5px 9px; }
+.engine-guide .agent-state.ready { color: #16613d; background: #e5f6ec; }

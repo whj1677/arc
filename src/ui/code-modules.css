@@ -80,3 +80,58 @@
   .code-module-layout { grid-template-columns: minmax(0, 1fr); }
   .code-module-directory { max-height: 19rem; }
 }
+
+.offline-overview h2 { font-size: 16px; margin: 0; }
+.offline-start {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  margin: 0 0 20px;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+.offline-start progress { display: block; height: 6px; margin-top: 8px; }
+.offline-start .analysis-error p { margin-bottom: 0; }
+.offline-start .analysis-error pre { white-space: pre-wrap; }
+.code-symbol-search, .code-symbol-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.code-symbol-search { flex-wrap: wrap; font-size: 13px; font-weight: 550; }
+.code-symbol-search input { width: min(100%, 22rem); }
+.code-symbol-row { border-bottom: 1px solid var(--border-subtle); margin: 0; }
+.code-symbol-row button:first-child { flex: 1; min-width: 0; }
+.code-symbol-row button:last-child { font-size: 12px; }
+.code-symbol-list, .code-call-graph { overflow-wrap: anywhere; }
+.code-call-graph {
+  border-left: 3px solid var(--accent);
+  padding: 10px;
+  background: var(--surface-tint);
+  margin-bottom: 12px;
+}
+.code-call-graph h4 { font-size: 13px; margin: 10px 0 4px; }
+.code-symbol-row button:first-child, .code-call-graph button:not(.code-index-pagination button) {
+  display: block;
+  font-size: 13px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  white-space: normal;
+  padding: 6px 2px;
+  overflow-wrap: anywhere;
+}
+.code-symbol-row button:first-child:hover, .code-call-graph button:hover { text-decoration: underline; }
+.code-symbol-row small, .code-call-graph small { display: block; font-size: 12px; }
+.code-symbol-row small, .code-call-graph small:not(.warning) { color: var(--muted); }
+.code-index-pagination { justify-content: center; margin-top: 8px; }
+.file-symbols { margin-top: 10px; }
+.file-symbols summary { font-weight: 550; cursor: pointer; }
+.file-symbols .code-symbol-list { max-height: 18rem; overflow: auto; }

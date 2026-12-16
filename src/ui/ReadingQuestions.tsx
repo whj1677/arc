@@ -6,12 +6,12 @@ import {SourceExcerpt} from './SourceExcerpt';
 import {useRunEvents} from './useRunEvents';
 import './reading-questions.css';
 
-type Props={data:WorkspaceData;projectId:string;scenarioId:string;resultId:string|null;target:ReadingTarget;targetLabel:string;featureId:string;featureLabel:string;snapshotId:string;disabled:boolean;reload:()=>Promise<unknown>;settings:()=>void;desktopSettings:()=>void};
+type Props={data:WorkspaceData;projectId:string;scenarioId:string;resultId:string|null;target:ReadingTarget;targetLabel:string;featureId:string;featureLabel:string;snapshotId:string;disabled:boolean;disabledReason?:string;reload:()=>Promise<unknown>;settings:()=>void;desktopSettings:()=>void;desktopReady:(id:string)=>Promise<boolean>};
 const activeStatuses=['queued','running','validating','cancel_requested'];
 const retryStatuses=['failed','blocked_external','cancelled','unknown'];
 const sameTarget=(a:ReadingTarget,b:ReadingTarget)=>a.kind===b.kind&&a.id===b.id;
 
-export function ReadingQuestions({data,projectId,scenarioId,resultId,target,targetLabel,featureId,featureLabel,snapshotId,disabled,reload,settings,desktopSettings,summaryRequest}:Props & {summaryRequest?:React.Ref<(question:string)=>void>}){
+export function ReadingQuestions({data,projectId,scenarioId,resultId,target,targetLabel,featureId,featureLabel,snapshotId,disabled,disabledReason,reload,settings,desktopSettings,desktopReady,summaryRequest}:Props & {summaryRequest?:React.Ref<(question:string)=>void>}){
   const baseKey=[projectId,scenarioId,resultId,target.kind,target.id].join('/');
   const [wholeScope,setWholeScope]=useState<Record<string,boolean>>({}),[drafts,setDrafts]=useState<Record<string,string>>({});
   const mode=data.default_engine??'codex';
@@ -66,6 +66,7 @@ export function ReadingQuestions({data,projectId,scenarioId,resultId,target,targ
     if(disabled||submitting.current.has(key))return;
     submitting.current.add(key);setSending(s=>({...s,[key]:true}));setErrors(e=>({...e,[key]:''}));
     try{
+      if(mode==='codex_desktop'&&!(await desktopReady(projectId))){desktopSettings();return;}
       const submitted=await window.arc.invoke<ReadingQuestion>('reading_ask',{...request,project_id:projectId,mode,submission_key:crypto.randomUUID()});
       onSaved?.();
       await reload();
@@ -87,8 +88,13 @@ export function ReadingQuestions({data,projectId,scenarioId,resultId,target,targ
     else void submit(baseKey,{scenario_id:scenarioId||undefined,result_id:resultId,target,question,source_mode:'bound'});
   });
   async function retry(question:ReadingQuestion){
-    const key=contextKey;if(savingMode||submitting.current.has(key))return;submitting.current.add(key);setSending(s=>({...s,[key]:true}));setErrors(e=>({...e,[key]:''}));
-    try{await window.arc.invoke('reading_retry',{question_id:question.question_id,mode,submission_key:crypto.randomUUID()});if(activeContext.current===key)setRevealQuestion({key,id:question.question_id});await reload();}catch(reason){setErrors(e=>({...e,[key]:(reason as Error).message}));}finally{submitting.current.delete(key);setSending(s=>({...s,[key]:false}));}
+    const key=contextKey;if(disabled||savingMode||submitting.current.has(key))return;submitting.current.add(key);setSending(s=>({...s,[key]:true}));setErrors(e=>({...e,[key]:''}));
+    try{
+      if(mode==='codex_desktop'&&!(await desktopReady(projectId))){desktopSettings();return;}
+      await window.arc.invoke('reading_retry',{question_id:question.question_id,mode,submission_key:crypto.randomUUID()});
+      if(activeContext.current===key)setRevealQuestion({key,id:question.question_id});
+      await reload();
+    }catch(reason){setErrors(e=>({...e,[key]:(reason as Error).message}));}finally{submitting.current.delete(key);setSending(s=>({...s,[key]:false}));}
   }
   async function cancel(run:Run){try{await window.arc.invoke('run_cancel',{run_id:run.binding.run_id});await reload();}catch(reason){setErrors(e=>({...e,[contextKey]:(reason as Error).message}));}}
   return <section ref={root} className="reading-questions" aria-label="当前位置问答" data-target-kind={selectedTarget.kind} data-target-id={selectedTarget.id}>
@@ -100,12 +106,12 @@ export function ReadingQuestions({data,projectId,scenarioId,resultId,target,targ
       <h3>你问</h3><p className="question-text">{q.question}</p><small className="question-time">{new Date(q.created_at).toLocaleString('zh-CN')}</small>
       <details className="question-binding"><summary>{q.source_mode==='latest'?'按刷新后的源码回答':'基于冻结源码'} · {data.snapshots.find(s=>s.source_snapshot_id===q.source_snapshot_id)?.captured_at.slice(0,10)||'已保存'}</summary><p>快照：{q.source_snapshot_id}</p><p>原说明：{q.result_id||'尚无工程分析结果'}</p><p>问题版本：{q.question_revision_id}</p><p>本次回答只解释当前问题，不代表整张工程图已更新或验证通过。</p></details>
       {answer?<><h3>解释</h3><p className="question-answer">{answerText(answer.answer,answer.evidence,(e,trigger)=>openSource(q.question_id,e,trigger))}</p>{answer.evidence.length>0&&<section className="question-evidence"><h4>源码依据</h4>{answer.evidence.map(e=><button key={e.evidence_id} data-evidence-id={e.evidence_id} onClick={event=>inspecting?.questionId===q.question_id&&inspecting.evidence.evidence_id===e.evidence_id?returnToAnswer(q):openSource(q.question_id,e,event.currentTarget)}><strong>[{e.evidence_id}] {e.path}:{e.line_start}–{e.line_end}</strong><small>{e.note}</small></button>)}</section>}{inspecting?.questionId===q.question_id&&<div ref={source} className="question-source-view"><button className="question-source-back" onClick={()=>returnToAnswer(q)}>← 返回这条回答</button><SourceExcerpt evidence={inspecting.evidence}/></div>} {!!answer.uncertainties.length&&<section className="question-boundaries"><h4>未确认与边界</h4>{answer.uncertainties.map((item,index)=><p key={index}>{item}</p>)}</section>}<button className="quiet" onClick={()=>{setReplyTo(v=>({...v,[contextKey]:q.question_id}));setSourceMode('bound');composer.current?.focus();}}>继续追问 ↓</button></>:run?.status==='waiting_agent'&&run.execution_mode!=='codex_desktop'?<section className="question-waiting" role="status"><strong>等待外部 Agent 领取</strong><p>问题与上下文已保存，尚未开始分析。在已接入 Arc MCP 的对话中，让 Agent 领取当前阅读问题。</p><small>Arc 不会主动唤醒外部对话。</small><div className="row"><button onClick={settings}>MCP 接入</button><button onClick={()=>void cancel(run)}>取消等待</button></div></section>:run?<QuestionProgress run={run} cancel={()=>void cancel(run)}/>:<p>问题已保存，等待任务状态。</p>}
-      {run&&retryStatuses.includes(run.status)&&<button className="secondary full" disabled={savingMode||sending[contextKey]||busy} onClick={()=>void retry(q)}>重试这个问题</button>}
+      {run&&retryStatuses.includes(run.status)&&<button className="secondary full" disabled={disabled||savingMode||sending[contextKey]||busy} onClick={()=>void retry(q)}>重试这个问题</button>}
     </article>;})}</div>
     <form className="question-composer" onSubmit={send}>
       {previous&&<p className="muted">接着问：{previous.question.slice(0,80)}{previous.question.length>80?'…':''}</p>}
       <label htmlFor="reading-question-input">{previous?'继续提问':'在此提问'}<textarea id="reading-question-input" ref={composer} aria-label="当前位置的问题" aria-describedby="reading-question-shortcut" placeholder={selectedTarget.kind==='file'||selectedTarget.kind==='directory'?'这个文件或目录负责什么？':'这一步具体做了什么？失败以后会发生什么？'} rows={4} maxLength={4000} value={draft} onChange={e=>setDrafts(d=>({...d,[contextKey]:e.target.value}))} onKeyDown={e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)&&!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229){e.preventDefault();e.currentTarget.form?.requestSubmit();}}}/></label>
-      <small id="reading-question-shortcut" className="question-shortcut">Ctrl + Enter 发送 · Enter 换行</small>
+      <small id="reading-question-shortcut" className="question-shortcut">Ctrl / Cmd + Enter 发送 · Enter 换行</small>
       <div className="question-options"><label>默认引擎<select aria-label="提问执行方式" value={mode} disabled={savingMode} onChange={e=>{if(isAnalysisMode(e.target.value))void saveMode(e.target.value);}}>{Object.entries(analysisModes).map(([value,engine])=><option key={value} value={value}>{engine.option}</option>)}</select></label><label>回答来源<select aria-label="提问源码来源" value={sourceMode} onChange={e=>setSourceMode(e.target.value as 'bound'|'latest')}><option value="bound">沿用此处冻结快照</option><option value="latest">刷新并按最新代码回答</option></select></label></div>
       <p className="question-source-note">{sourceMode==='latest'?'发送时刷新工程快照；旧图保持原来源，新回答会单独标记来源变化。':`${previous?'继承上次回答的来源':'使用当前阅读来源'}${snapshot?' · '+new Date(snapshot.captured_at).toLocaleString('zh-CN'):''}。`}<span title={sourceId}>{sourceId||'尚未刷新'}</span></p>
       <label className="question-correction"><input type="checkbox" checked={correction} onChange={e=>setCorrection(e.target.checked)}/>这是纠错，同时保存为对象批注</label>
@@ -113,7 +119,7 @@ export function ReadingQuestions({data,projectId,scenarioId,resultId,target,targ
       {mode==='mcp'&&<p className="muted">保存后，在已接入 ARC MCP 的对话中领取问题。</p>}
       {mode==='codex_desktop'&&<button type="button" className="quiet" onClick={desktopSettings}>管理 Codex 桌面会话绑定</button>}
       {errors[contextKey]&&<p className="question-error" role="alert">{errors[contextKey]}</p>}
-      <button className="primary full" type="submit" disabled={disabled||busy||savingMode||sending[contextKey]||!draft.trim()}>{sending[contextKey]?'正在保存问题…':busy?'等待本问题完成或取消':mode==='mcp'?'保存问题，等待 Agent 领取':'发送问题'}</button>{disabled&&<p className="warning">当前是演示工程，不能派发真实任务。</p>}
+      <button className="primary full" type="submit" disabled={disabled||busy||savingMode||sending[contextKey]||!draft.trim()}>{sending[contextKey]?'正在保存问题…':busy?'等待本问题完成或取消':mode==='mcp'?'保存问题，等待 Agent 领取':'发送问题'}</button>{disabled&&<p className="warning">{disabledReason || '当前位置暂不可派发真实任务。'}</p>}
     </form>
   </section>;
 }

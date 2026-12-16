@@ -33,7 +33,7 @@ test('reading contract accepts source-bound copy and rejects extra fields and mi
 test('file page and details stay within the selected explanation, including historical results',()=>{
  const before=JSON.stringify(result),html=render(result,'files');assert.ok(html.includes('本功能的输入落点'));assert.ok(html.includes(ev.path));
  assert.equal(featureReadingModel(result),guide);assert.equal(JSON.stringify(result),before);
- const historical={...base,evidence:[ev]};const fallback=featureReadingModel(historical);assert.deepEqual(fallback.files.map(f=>f.path),[ev.path]);assert.ok(!render(historical,'files').includes('本功能的输入落点'));
+ const historical={...base,reading_guide:undefined,evidence:[ev]};const fallback=featureReadingModel(historical);assert.deepEqual(fallback.files.map(f=>f.path),[ev.path]);assert.ok(!render(historical,'files').includes('本功能的输入落点'));
  const detail=renderToStaticMarkup(React.createElement(FeatureReadingDetail,{guide,result,selected:'file:'+ev.path,view:'files',onFile:()=>{},onStep:()=>{},onEvidence:()=>{}}));
  assert.ok(detail.includes('在哪一步用到'));assert.ok(detail.includes('提交保存'));assert.equal(guidePathForStep(guide,'save')?.id,'draft');
 });
@@ -86,7 +86,7 @@ test('first save and retry retain separate inputs, conditions, gaps and evidence
 });
 
 test('unknown order has no sequence arrows and distinct selection types cannot collide',()=>{
- const unordered={...base,edges:[]};const html=render(unordered);assert.ok(html.includes('先后关系未确认'));assert.ok(!html.includes('fr-arrow'));
+ const unordered={...base,reading_guide:undefined,edges:[]};const html=render(unordered);assert.ok(html.includes('先后关系未确认'));assert.ok(!html.includes('fr-arrow'));
  assert.equal((guideItem(guide,'step:input') as any).title,'编辑输入');assert.equal((guideItem(guide,'role:input') as any).title,'保存服务');
 });
 test('legacy exception edges targeting function nodes do not crash business timeline rendering',()=>{

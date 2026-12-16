@@ -1,0 +1,528 @@
+{
+  "schema_version": "1.0",
+  "fictional": true,
+  "result_id": "result-demo-overview",
+  "binding": {
+    "project_id": "project-demo",
+    "feature_id": "feature-demo-overview",
+    "scenario_id": "scenario-demo-overview",
+    "question_revision_id": "question-demo-overview",
+    "source_snapshot_id": "snapshot-demo-a",
+    "run_id": "run-demo-overview"
+  },
+  "provider": {
+    "provider_id": "demo",
+    "connection_id": "local-demo",
+    "adapter_version": "1.0.0-demo",
+    "runtime_version": "fixture-only"
+  },
+  "summary": {
+    "text": "ACK_OK 表示配置已在 RAM 生效。队列满时，新快照无法入队，协议入口仍会应答成功。存储任务只处理成功入队的快照，写入结果和调度时机未知。",
+    "claim_ids": ["claim-ack", "claim-drain", "claim-backend", "claim-schedule"]
+  },
+  "coverage": {
+    "covered_scope": ["请求校验、RAM 更新与 ACK 选择", "单槽队列的投递、消费与存储调用"],
+    "unresolved_scope": ["config_write_record 的实现和写入结果", "storage_task_step 的调度入口和执行时机"]
+  },
+  "architecture": {
+    "node_ids": ["comp-protocol", "comp-config", "comp-queue", "comp-storage"],
+    "edge_ids": ["edge-arch-req-apply", "edge-arch-apply-queue", "edge-arch-queue-storage"]
+  },
+  "feature_catalog": {
+    "scope": "两个已确认的功能入口，覆盖配置请求到应答、队列取出到存储调用。样例未提供存储后端和任务调度入口。",
+    "groups": [
+      {
+        "label": "配置下发与应答",
+        "node_ids": ["feat-config-ack"]
+      },
+      {
+        "label": "异步存储消费",
+        "node_ids": ["feat-storage-drain"]
+      }
+    ],
+    "readings": [
+      {
+        "node_id": "feat-config-ack",
+        "entry": "handle_config_request",
+        "steps": [
+          {
+            "text": "协议入口把请求交给 config_apply。请求为空指针或 interval_ms 为 0 时，入口返回 ACK_REJECTED。",
+            "evidence_ids": ["ev-handler", "ev-apply"]
+          },
+          {
+            "text": "请求有效时，先更新 RAM 配置并递增版本号，再把两者打包成快照。",
+            "evidence_ids": ["ev-apply"]
+          },
+          {
+            "text": "尝试把快照复制进单槽队列。槽满时保留旧快照，应用结果为 ram_applied=true、queued=false。",
+            "evidence_ids": ["ev-apply", "ev-send"]
+          },
+          {
+            "text": "协议入口只检查 ram_applied，值为 true 就返回 ACK_OK。",
+            "evidence_ids": ["ev-handler"]
+          }
+        ],
+        "outcome": "RAM 生效即返回 ACK_OK",
+        "boundary": "队列满时投递失败但仍返回 ACK_OK"
+      },
+      {
+        "node_id": "feat-storage-drain",
+        "entry": "storage_task_step",
+        "steps": [
+          {
+            "text": "每次调用尝试取出一份快照。队列为空时返回 false，跳过写入。",
+            "evidence_ids": ["ev-storage", "ev-receive"]
+          },
+          {
+            "text": "队列有数据时，queue_receive_config 将快照复制给调用方，再清空槽位。",
+            "evidence_ids": ["ev-receive"]
+          },
+          {
+            "text": "将快照地址交给 config_write_record。调用返回后本轮返回 true，无法据此判断数据是否写入成功。",
+            "evidence_ids": ["ev-storage", "ev-write-decl"]
+          }
+        ],
+        "outcome": "取出快照并调用 config_write_record",
+        "boundary": "存储后端实现与任务调度入口缺失"
+      }
+    ]
+  },
+  "nodes": [
+    {
+      "node_id": "comp-protocol",
+      "kind": "stage",
+      "label": "协议请求入口",
+      "description": "handle_config_request 接收配置请求，按 RAM 应用结果返回 ACK_OK 或 ACK_REJECTED。",
+      "inputs": [
+        {
+          "io_id": "io-request",
+          "name": "配置请求",
+          "availability": "specified",
+          "data_type": "const device_config *",
+          "value_or_shape": "requested",
+          "description": "将请求指针传给配置应用函数。",
+          "claim_ids": ["claim-call"],
+          "evidence_ids": ["ev-handler"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "io-ack",
+          "name": "协议应答",
+          "availability": "specified",
+          "data_type": "config_ack",
+          "value_or_shape": "ACK_OK 或 ACK_REJECTED",
+          "description": "只检查 ram_applied。",
+          "claim_ids": ["claim-ack"],
+          "evidence_ids": ["ev-handler"]
+        }
+      ],
+      "claim_ids": ["claim-call", "claim-ack"],
+      "evidence_ids": ["ev-handler"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "request-path",
+        "label": "请求处理调用路径",
+        "status": "source_supported",
+        "claim_ids": ["claim-call"],
+        "evidence_ids": ["ev-handler", "ev-apply"]
+      }
+    },
+    {
+      "node_id": "comp-config",
+      "kind": "stage",
+      "label": "RAM 配置应用",
+      "description": "config_apply 校验请求后立即更新 RAM 并递增版本，再尝试投递配置快照。",
+      "inputs": [
+        {
+          "io_id": "io-config",
+          "name": "请求配置",
+          "availability": "specified",
+          "data_type": "const device_config *",
+          "value_or_shape": "requested",
+          "description": "拒绝空指针或间隔为零的请求。",
+          "claim_ids": ["claim-call"],
+          "evidence_ids": ["ev-apply"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "io-result",
+          "name": "应用结果",
+          "availability": "specified",
+          "data_type": "config_apply_result",
+          "value_or_shape": "{ram_applied, queued}",
+          "description": "分别报告 RAM 生效和投递结果。",
+          "claim_ids": ["claim-ack"],
+          "evidence_ids": ["ev-apply"]
+        },
+        {
+          "io_id": "io-snapshot",
+          "name": "待投递快照",
+          "availability": "specified",
+          "data_type": "config_snapshot",
+          "value_or_shape": "{ram_revision, runtime_config}",
+          "description": "按值传递更新后的配置与版本。",
+          "claim_ids": ["claim-queue"],
+          "evidence_ids": ["ev-apply"]
+        }
+      ],
+      "claim_ids": ["claim-call", "claim-queue", "claim-ack"],
+      "evidence_ids": ["ev-apply"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "request-path",
+        "label": "请求处理调用路径",
+        "status": "source_supported",
+        "claim_ids": ["claim-call"],
+        "evidence_ids": ["ev-handler", "ev-apply"]
+      }
+    },
+    {
+      "node_id": "comp-queue",
+      "kind": "resource",
+      "label": "单槽配置队列",
+      "description": "try_queue_config 在槽满时拒绝新快照，queue_receive_config 取出快照并释放槽位。",
+      "inputs": [
+        {
+          "io_id": "io-pending",
+          "name": "新快照",
+          "availability": "specified",
+          "data_type": "config_snapshot",
+          "value_or_shape": "snapshot",
+          "description": "槽满时保留已有快照。",
+          "claim_ids": ["claim-queue"],
+          "evidence_ids": ["ev-send"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "io-received",
+          "name": "取出的快照",
+          "availability": "specified",
+          "data_type": "config_snapshot",
+          "value_or_shape": "pending_snapshot",
+          "description": "复制到调用方提供的地址后清槽。",
+          "claim_ids": ["claim-drain"],
+          "evidence_ids": ["ev-receive"]
+        }
+      ],
+      "claim_ids": ["claim-queue", "claim-drain"],
+      "evidence_ids": ["ev-send", "ev-receive"],
+      "execution_context": {
+        "kind": "unknown",
+        "identity": null,
+        "label": "单槽队列的并发访问条件未知",
+        "status": "unknown",
+        "claim_ids": ["claim-schedule"],
+        "evidence_ids": ["ev-limits"]
+      }
+    },
+    {
+      "node_id": "comp-storage",
+      "kind": "execution_boundary",
+      "label": "异步存储消费",
+      "description": "storage_task_step 成功取出快照后调用外部存储接口 config_write_record。",
+      "inputs": [
+        {
+          "io_id": "io-consume",
+          "name": "待写入快照",
+          "availability": "specified",
+          "data_type": "config_snapshot",
+          "value_or_shape": "snapshot",
+          "description": "取出后以地址传给存储接口。",
+          "claim_ids": ["claim-drain"],
+          "evidence_ids": ["ev-storage", "ev-write-decl"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "io-step",
+          "name": "本轮处理结果",
+          "availability": "specified",
+          "data_type": "bool",
+          "value_or_shape": "false 或 true",
+          "description": "未取到快照时返回 false，调用写入接口并正常返回后为 true。",
+          "claim_ids": ["claim-drain"],
+          "evidence_ids": ["ev-storage"]
+        }
+      ],
+      "claim_ids": ["claim-drain", "claim-async", "claim-backend", "claim-schedule"],
+      "evidence_ids": ["ev-storage", "ev-write-decl", "ev-limits"],
+      "execution_context": {
+        "kind": "unknown",
+        "identity": null,
+        "label": "消费任务的调度入口未知",
+        "status": "unknown",
+        "claim_ids": ["claim-schedule"],
+        "evidence_ids": ["ev-limits"]
+      }
+    },
+    {
+      "node_id": "feat-config-ack",
+      "kind": "stage",
+      "label": "配置生效与 ACK 应答",
+      "description": "跟踪一次配置下发，查看队列已满时为何仍返回 ACK_OK。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-ack"],
+      "evidence_ids": ["ev-handler", "ev-apply", "ev-send"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "request-path",
+        "label": "请求处理调用路径",
+        "status": "source_supported",
+        "claim_ids": ["claim-ack"],
+        "evidence_ids": ["ev-handler", "ev-apply"]
+      }
+    },
+    {
+      "node_id": "feat-storage-drain",
+      "kind": "stage",
+      "label": "队列消费与存储写入",
+      "description": "从单槽取出配置快照，追踪到外部存储调用。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-drain"],
+      "evidence_ids": ["ev-storage", "ev-receive", "ev-write-decl"],
+      "execution_context": {
+        "kind": "unknown",
+        "identity": null,
+        "label": "消费任务的调度入口未知",
+        "status": "unknown",
+        "claim_ids": ["claim-schedule"],
+        "evidence_ids": ["ev-limits"]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "edge-arch-req-apply",
+      "kind": "sync_call",
+      "source_node_id": "comp-protocol",
+      "target_node_id": "comp-config",
+      "label": "提交新配置并立即应用",
+      "status": "source_supported",
+      "claim_ids": ["claim-call"],
+      "evidence_ids": ["ev-handler", "ev-apply"]
+    },
+    {
+      "edge_id": "edge-arch-apply-queue",
+      "kind": "queue_send",
+      "source_node_id": "comp-config",
+      "target_node_id": "comp-queue",
+      "label": "尝试入队待持久化",
+      "status": "source_supported",
+      "condition": "配置通过校验并已更新 RAM",
+      "claim_ids": ["claim-queue"],
+      "evidence_ids": ["ev-apply", "ev-send"]
+    },
+    {
+      "edge_id": "edge-arch-queue-storage",
+      "kind": "queue_receive",
+      "source_node_id": "comp-queue",
+      "target_node_id": "comp-storage",
+      "label": "异步取出快照写入存储",
+      "status": "inferred",
+      "condition": "存储步骤被调用且队列非空，实际调度时机未知",
+      "claim_ids": ["claim-async"],
+      "evidence_ids": ["ev-receive", "ev-storage", "ev-limits"]
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "claim-call",
+      "statement": "协议入口同步调用 config_apply，空指针或零间隔请求会被拒绝。",
+      "status": "source_supported",
+      "rationale": "入口直接传入 requested，应用函数在修改 RAM 前检查这两个条件。",
+      "limitations": [],
+      "evidence_ids": ["ev-handler", "ev-apply"],
+      "targets": {
+        "node_ids": ["comp-protocol", "comp-config"],
+        "edge_ids": ["edge-arch-req-apply"],
+        "io_ids": ["io-request", "io-config"]
+      }
+    },
+    {
+      "claim_id": "claim-queue",
+      "statement": "有效配置先在 RAM 生效，再尝试入队。槽满时保留旧快照。",
+      "status": "source_supported",
+      "rationale": "构造快照的语句位于投递调用之前。槽满分支在复制新快照前返回 false。",
+      "limitations": [],
+      "evidence_ids": ["ev-apply", "ev-send"],
+      "targets": {
+        "node_ids": ["comp-config", "comp-queue"],
+        "edge_ids": ["edge-arch-apply-queue"],
+        "io_ids": ["io-snapshot", "io-pending"]
+      }
+    },
+    {
+      "claim_id": "claim-ack",
+      "statement": "有效配置即使入队失败，协议入口仍返回 ACK_OK。",
+      "status": "source_supported",
+      "rationale": "应用函数返回 {true, queued}，入口只读取第一个字段 ram_applied。",
+      "limitations": ["ACK_OK 无法证明入队或存储成功。"],
+      "evidence_ids": ["ev-handler", "ev-apply", "ev-send"],
+      "targets": {
+        "node_ids": ["comp-protocol", "comp-config", "feat-config-ack"],
+        "edge_ids": [],
+        "io_ids": ["io-ack", "io-result"]
+      }
+    },
+    {
+      "claim_id": "claim-drain",
+      "statement": "存储步骤在队列为空时返回 false，取到快照后调用 config_write_record。",
+      "status": "source_supported",
+      "rationale": "出队函数复制快照并清槽，存储步骤将副本地址传给写入接口。",
+      "limitations": ["返回 true 只说明本轮发起了存储调用。"],
+      "evidence_ids": ["ev-receive", "ev-storage", "ev-write-decl"],
+      "targets": {
+        "node_ids": ["comp-queue", "comp-storage", "feat-storage-drain"],
+        "edge_ids": [],
+        "io_ids": ["io-received", "io-consume", "io-step"]
+      }
+    },
+    {
+      "claim_id": "claim-async",
+      "statement": "从单槽取出快照并交给存储接口的过程可视为异步消费。",
+      "status": "inferred",
+      "rationale": "消费步骤独立于配置请求的调用链，通过单槽队列取得快照。",
+      "limitations": ["尚无独立线程或固定执行顺序的证据。"],
+      "evidence_ids": ["ev-apply", "ev-send", "ev-receive", "ev-storage", "ev-limits"],
+      "targets": {
+        "node_ids": ["comp-queue", "comp-storage"],
+        "edge_ids": ["edge-arch-queue-storage"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-backend",
+      "statement": "无法确认写入是否成功。",
+      "status": "unknown",
+      "rationale": "头文件只提供 void 声明，样例未提供存储后端。",
+      "limitations": [],
+      "evidence_ids": ["ev-write-decl", "ev-storage", "ev-limits"],
+      "targets": {
+        "node_ids": ["comp-storage", "feat-storage-drain"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-schedule",
+      "statement": "存储任务的调度时机和队列的并发访问条件未知。",
+      "status": "unknown",
+      "rationale": "样例只定义单次消费步骤，缺少应用入口和任务同步代码。",
+      "limitations": [],
+      "evidence_ids": ["ev-storage", "ev-limits"],
+      "targets": {
+        "node_ids": ["comp-queue", "comp-storage", "feat-storage-drain"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "ev-handler",
+      "source_snapshot_id": "snapshot-demo-a",
+      "path": "src/protocol.c",
+      "line_start": 4,
+      "line_end": 13,
+      "content_sha256": "d0ead84350550e80ee7c2e36bd790fbd90aaef0eca426969d851f40daa455ed7",
+      "role": "definition",
+      "note": "调用 config_apply 后仅依据 ram_applied 选择 ACK。",
+      "symbol_id": "c:handle_config_request"
+    },
+    {
+      "evidence_id": "ev-apply",
+      "source_snapshot_id": "snapshot-demo-a",
+      "path": "src/config_apply.c",
+      "line_start": 8,
+      "line_end": 21,
+      "content_sha256": "fab255bd534567726f6b6cf393bf97ee7c8076ed3805c2b934002b34e3152fdb",
+      "role": "definition",
+      "note": "校验请求，更新 RAM，构建快照后尝试入队。",
+      "symbol_id": "c:config_apply"
+    },
+    {
+      "evidence_id": "ev-send",
+      "source_snapshot_id": "snapshot-demo-a",
+      "path": "src/queue.c",
+      "line_start": 8,
+      "line_end": 16,
+      "content_sha256": "3cdc4f1116686d0a0b468beb38604a6e09430935b80d362825061679af51c2cf",
+      "role": "definition",
+      "note": "槽满时直接返回 false，否则保存新快照。",
+      "symbol_id": "c:try_queue_config"
+    },
+    {
+      "evidence_id": "ev-receive",
+      "source_snapshot_id": "snapshot-demo-a",
+      "path": "src/queue.c",
+      "line_start": 18,
+      "line_end": 26,
+      "content_sha256": "3cdc4f1116686d0a0b468beb38604a6e09430935b80d362825061679af51c2cf",
+      "role": "definition",
+      "note": "复制待处理快照并释放槽位。",
+      "symbol_id": "c:queue_receive_config"
+    },
+    {
+      "evidence_id": "ev-storage",
+      "source_snapshot_id": "snapshot-demo-a",
+      "path": "src/storage_task.c",
+      "line_start": 4,
+      "line_end": 14,
+      "content_sha256": "d97d4ef8565f1fd9ab988849898d271240f28c1fa1332962e7127644ce4f4e93",
+      "role": "definition",
+      "note": "取出快照后调用写入接口，空队列时提前返回。",
+      "symbol_id": "c:storage_task_step"
+    },
+    {
+      "evidence_id": "ev-write-decl",
+      "source_snapshot_id": "snapshot-demo-a",
+      "path": "include/config.h",
+      "line_start": 38,
+      "line_end": 39,
+      "content_sha256": "746ed3e189e1b85ec18f7b1e10a9acf551c63344d672de2e2dbacf55e6e839ed",
+      "role": "declaration",
+      "note": "仅声明 config_write_record，返回类型为 void。",
+      "symbol_id": "c:config_write_record"
+    },
+    {
+      "evidence_id": "ev-limits",
+      "source_snapshot_id": "snapshot-demo-a",
+      "path": "README.md",
+      "line_start": 14,
+      "line_end": 16,
+      "content_sha256": "d02cd07902e562c7233a6f7faf2e7c3c4bfa199d332ec03e2e5566f30df9210a",
+      "role": "context",
+      "note": "样例未提供存储实现、应用入口或真实任务同步机制。"
+    }
+  ],
+  "gaps": [
+    {
+      "gap_id": "gap-backend",
+      "kind": "missing_implementation",
+      "question": "config_write_record 如何确认写入成功？",
+      "reason": "样例中只有接口声明和调用点，缺少存储后端实现。",
+      "impact": "无法确认写入介质、失败处理或重启后能否恢复配置。",
+      "suggested_action": "补充 config_write_record 的实现，核对写入完成和错误处理分支。",
+      "related_node_ids": ["comp-storage", "feat-storage-drain"],
+      "claim_ids": ["claim-backend"],
+      "evidence_ids": ["ev-storage", "ev-write-decl", "ev-limits"]
+    },
+    {
+      "gap_id": "gap-scheduler",
+      "kind": "missing_entry",
+      "question": "谁在何时调用 storage_task_step？",
+      "reason": "样例展示了单次消费过程，未提供任务注册或调度入口。",
+      "impact": "无法确定快照会等待多久，也无法保证 ACK 和存储调用的先后顺序。",
+      "suggested_action": "补充主循环或任务注册代码，核对触发条件与执行周期。",
+      "related_node_ids": ["comp-queue", "comp-storage", "feat-storage-drain"],
+      "related_edge_ids": ["edge-arch-queue-storage"],
+      "claim_ids": ["claim-schedule"],
+      "evidence_ids": ["ev-storage", "ev-limits"]
+    }
+  ]
+}

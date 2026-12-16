@@ -14,13 +14,15 @@ import { DiagramExportDialog } from './DiagramExportDialog';
 
 interface Props {
   projectName?: string;
+  fictional?: boolean;
+  featureNames?: Record<string, string>;
   editor?: ArchitectureEditor;
   result: AnalysisResult;
   selected: string;
   select: (id: string) => void;
   inspect: (id: string) => void;
   modules: () => void;
-  openFile?: (path: string, snapshotId: string) => void;
+  openFile?: (path: string, snapshotId: string, line?: number) => void;
   openEvidence?: (item: SourceEvidence) => void;
   onReviewResolved?: (item: ReviewItem) => void;
   zoom: number;
@@ -71,7 +73,7 @@ function RoleIcon({ kind }: { kind: Node['kind'] }) {
   </svg>;
 }
 
-export function Architecture({ result, editor, projectName, selected, select, inspect, modules, openFile, openEvidence, onReviewResolved, zoom, search, taskOverlay, onZoomableChange }: Props) {
+export function Architecture({ result, editor, projectName, fictional, featureNames, selected, select, inspect, modules, openFile, openEvidence, onReviewResolved, zoom, search, taskOverlay, onZoomableChange }: Props) {
   const root = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(820);
   const [exportOpen, setExportOpen] = useState(false);
@@ -150,6 +152,7 @@ export function Architecture({ result, editor, projectName, selected, select, in
     )}
     <header className="architecture-map-heading">
       {editor && doc && <ArchitectureToolbar key={doc.id} editor={editor} doc={doc} width={width} select={select}
+        fictional={fictional} featureNames={featureNames}
         openEvidence={openEvidence} onReviewResolved={onReviewResolved} openExport={() => setExportOpen(true)}/>}
       {exportOpen && editor?.savedDoc && <DiagramExportDialog mode="architecture" editor={editor}
         projectName={projectName ?? editor.savedDoc.project_id} selected={selected} search={search} columns={columns} close={() => setExportOpen(false)}/>}
@@ -169,7 +172,7 @@ export function Architecture({ result, editor, projectName, selected, select, in
       </div>}
     </header>
     {view === 'code' ? <CodeModules key={codeSnapshotId} snapshotId={codeSnapshotId}
-      openFile={openFile && (path => openFile(path, codeSnapshotId))} search={search} />
+      openFile={openFile && ((path, line) => openFile(path, codeSnapshotId, line))} search={search} />
       : !result.architecture ? <div className="empty compact">
           <h2>系统协作尚未分析</h2><button onClick={modules}>查看已有模块说明</button>
         </div>

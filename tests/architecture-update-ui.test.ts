@@ -337,9 +337,14 @@ test('Electron checks changes, opens frozen review evidence, retries failed work
     assert.equal(initial.version, 1);
     await button('已分析至指定版本').waitFor();
     const panel = page.getByRole('region', { name: '更新与复核' });
-    await button(/待复核.*0/).click();
+    const maintenance = async (name: string) => {
+      await page.locator('.architecture-more-menu > summary').click();
+      await button(name).click();
+    };
+    assert.equal(await button(/待复核.*0/).count(), 0);
+    await maintenance('更新与复核面板');
     await panel.waitFor({ state: 'visible' });
-    await button(/待复核.*0/).click();
+    await maintenance('更新与复核面板');
     await panel.waitFor({ state: 'hidden' });
     await page.getByText('正在检查变化…', { exact: true }).waitFor({ state: 'hidden' });
     assert.equal((await saved()).pending_changes_summary?.checked_at, initial.pending_changes_summary!.checked_at,
@@ -347,7 +352,7 @@ test('Electron checks changes, opens frozen review evidence, retries failed work
     await fs.writeFile(path.join(root, 'sensor.c'), source('sensor', 2));
     await fs.writeFile(path.join(root, 'writer.c'), source('writer', 3));
     git('mv', 'timer.c', 'clock.c');
-    await button('检查更新').click();
+    await maintenance('检查更新');
     await button('有变化待分析').waitFor();
     const checked = await saved();
     assert.equal(checked.version, 1);
@@ -359,7 +364,7 @@ test('Electron checks changes, opens frozen review evidence, retries failed work
     assert.deepEqual(impact.affected_feature_ids, ['sample']);
     for (const file of ['sensor.c', 'writer.c', 'clock.c']) await page.getByText(file, { exact: false }).first().waitFor();
 
-    await button('更新受影响部分').click();
+    await maintenance('更新受影响部分');
     await button('部分完成').waitFor();
     await button('重试失败项').waitFor();
     await page.getByText('Error: 写入模块分析超时', { exact: false }).first().waitFor();
@@ -397,7 +402,7 @@ test('Electron checks changes, opens frozen review evidence, retries failed work
     assert.equal((await saved()).review_items.find(i => i.title === '调整采样职责')!.decision_note, '与维护者核对');
     await scope.getByRole('button', { name: '接受', exact: true }).click();
     await button('已分析至指定版本').waitFor();
-    await button(/待复核.*0/).waitFor();
+    await button(/^待复核/).waitFor({ state: 'hidden' });
     await button(/已处理.*3/).click();
     await scope.waitFor();
     const final = await saved();
@@ -417,7 +422,7 @@ test('Electron checks changes, opens frozen review evidence, retries failed work
     await fs.writeFile(path.join(root, 'writer.c'), source('writer', 4));
     await app.evaluate(({ app }) => app.emit('test-fail-writer'));
     await page.getByRole('navigation', { name: '主要导航' }).getByRole('button', { name: '工程全貌' }).click();
-    await button('更新受影响部分').click();
+    await maintenance('更新受影响部分');
     await button('更新失败').waitFor();
     await page.locator('[data-component-id="writer"] button').click();
     await app.evaluate(({ app }) => app.emit('test-stale-writer'));

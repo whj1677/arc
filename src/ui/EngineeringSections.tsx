@@ -129,11 +129,16 @@ type Draft={key:string;text:string;entry?:ContextEntry};
 
 /** Render local text as React nodes. Raw HTML is always displayed as text. */
 export function ContextText({text}:{text:string}){
+  const [linkError,setLinkError]=useState('');
   const inline=(value:string):React.ReactNode[]=>value.split(/(`[^`]+`|\[[^\]]+\]\([^\s)]+\)|\*\*[^*]+\*\*)/g).map((part,i)=>{
     if(part.startsWith('`')&&part.endsWith('`'))return <code key={i}>{part.slice(1,-1)}</code>;
     if(part.startsWith('**')&&part.endsWith('**'))return <strong key={i}>{part.slice(2,-2)}</strong>;
     const link=part.match(/^\[([^\]]+)\]\(([^\s)]+)\)$/);
-    if(link&&/^(https?:\/\/|mailto:)/i.test(link[2]))return <a key={i} href={link[2]} onClick={e=>{e.preventDefault();void api.invoke('engineering_open_link',{url:link[2]}).catch(error=>window.alert(error.message));}}>{link[1]}</a>;
+    if(link&&/^(https?:\/\/|mailto:)/i.test(link[2]))return <a key={i} href={link[2]} onClick={e=>{
+      e.preventDefault();
+      setLinkError('');
+      void api.invoke('engineering_open_link',{url:link[2]}).catch(error=>setLinkError(error.message));
+    }}>{link[1]}</a>;
     return part;
   });
   const blocks:React.ReactNode[]=[];
@@ -165,7 +170,10 @@ export function ContextText({text}:{text:string}){
     while(i<lines.length&&lines[i].trim()&&!isTable(i)&&!/^(?:#|```|\s*[-*+] |\s*\d+\. )/.test(lines[i]))paragraph.push(lines[i++]);
     blocks.push(<p key={i}>{inline(paragraph.join('\n'))}</p>);
   }
-  return <div className="engineering-markdown">{blocks}</div>;
+  return <div className="engineering-markdown">
+    {linkError&&<p role="alert" className="warning">无法打开链接，{linkError} <button type="button" onClick={()=>setLinkError('')}>关闭</button></p>}
+    {blocks}
+  </div>;
 }
 
 export function ContextBody({entry,projectId}:{entry:ContextEntry;projectId:string}){

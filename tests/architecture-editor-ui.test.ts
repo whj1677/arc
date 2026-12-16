@@ -107,6 +107,32 @@ test('editor state saves a small IPC payload, reopens the exact draft, cancels e
   assert.deepEqual(reopened.getSnapshot().doc!.modules, first.modules);
 });
 
+test('adopting a new overview saves its own snapshot and retains the manual version', async t => {
+  const { store, service, saves, dir } = await fixture(t);
+  const snapshot: Snapshot = { source_snapshot_id: 's', project_id: 'p', root_path: dir, captured_at: at,
+    files: [], excluded: [], fingerprint: 'new-fingerprint', commit: null, dirty: null, build_config: '', consistency: 'verified' };
+  service.store.put('snapshot', 's', snapshot);
+  const blank = store.getSnapshot().doc!;
+  store.enterEditMode();
+  store.updateDraft(doc => ({ ...doc, modules: [module('manual', '人工模块')] }));
+  await store.saveDraft();
+  const view = architectureDocumentToAnalysisResult({ ...blank, modules: [module('ai', '分析模块')] });
+  const result = { ...view, result_id: 'overview-new', binding: { ...view.binding, source_snapshot_id: 's' } };
+  const explanation: Explanation = { result_id: result.result_id, scenario_id: 'overview', created_at: at, source_status: 'current', result };
+  store.enterEditMode();
+  await store.adoptAnalysis(explanation, snapshot);
+  assert.equal(saves.length, 1, 'never replace an open draft');
+  store.cancelEdit();
+  await store.adoptAnalysis(explanation, snapshot);
+  const saved = store.getSnapshot().savedDoc!;
+  assert.equal(saves.at(-1)?.expected_version, 1);
+  assert.equal(saved.version, 2);
+  assert.equal(saved.source_explanation_id, explanation.result_id);
+  assert.equal(saved.baseline?.snapshot_id, snapshot.source_snapshot_id);
+  assert.deepEqual(saved.modules.map(m => m.id), ['ai']);
+  assert.equal(service.store.getArchitectureDocVersion(saved.id, 1)?.modules[0].id, 'manual');
+});
+
 test('editor state blocks cyclic parents before IPC and preserves a losing writer’s draft with the real conflict message', async t => {
   const { store, service, saves } = await fixture(t);
   store.enterEditMode();
@@ -411,6 +437,8 @@ test('Electron editor maintains modules, relations, positions and deletion impac
     assert.deepEqual(remaining.modules.map(m => m.id), ['sink']);
     assert.equal(remaining.relations.length, 0);
     assert.ok(service.store.maybe('explanation', 'reading'));
+    await page.locator('.architecture-more-menu > summary').click();
+    await button('版本历史').click();
     await page.getByLabel('版本', { exact: true }).selectOption('1');
     await button('恢复').click();
     await card('group').waitFor();

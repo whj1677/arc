@@ -1,0 +1,125 @@
+.workbench-navigation .workbench-brand {
+  text-align: left;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.workbench-navigation .workbench-brand:hover { background: #ffffff0e; }
+.workbench-project-block { min-width: 0; }
+.workbench-project-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  gap: 5px;
+  position: relative;
+  min-width: 0;
+}
+.workbench-project-menu > summary,
+.architecture-more-menu > summary {
+  list-style: none;
+  border-radius: var(--radius-sm);
+  text-align: center;
+  white-space: nowrap;
+}
+.workbench-project-menu > summary {
+  padding: 0;
+  color: #edf5ef;
+  border: 1px solid #ffffff29;
+  line-height: 36px;
+  font-size: 18px;
+}
+.workbench-project-menu:is([open],:hover) > summary { background: #ffffff18; }
+.workbench-menu-content {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 20;
+  display: grid;
+  gap: 3px;
+  padding: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-float);
+  color: var(--ink);
+  font-size: 13px;
+}
+.workbench-project-menu .workbench-menu-content { left: 0; width: min(248px, 85vw); }
+.workbench-menu-content > button {
+  text-align: left;
+  color: var(--ink);
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+.workbench-menu-content > button:enabled:hover { background: var(--soft); }
+.workbench-menu-content > button:disabled { color: var(--muted); opacity: .7; }
+.workbench-project-menu .workbench-remove { color: var(--danger); }
+.workbench-remove-confirm {
+  padding: 10px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-bg);
+  overflow-wrap: anywhere;
+}
+.workbench-remove-confirm p { margin: 6px 0 10px; line-height: 1.6; }
+.workbench-nav-group + .workbench-nav-group {
+  border-top: 1px solid #ffffff21;
+  padding-top: 15px;
+}
+.workbench-beta {
+  margin-left: 8px;
+  padding: 1px 5px;
+  border: 1px solid #ffffff35;
+  border-radius: 5px;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+.workbench-settings-icon { position: relative; }
+.workbench-settings-icon i {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  top: -2px;
+  right: -3px;
+  background: #9cb8a8;
+  box-shadow: 0 0 0 2px #12362d;
+}
+.workbench-settings-icon i[data-status="已就绪"] { background: #6cc293; }
+.workbench-settings-icon i[data-status="Codex 待登录"] { background: #edc58b; }
+.inspector-run-dot.failed { background: var(--danger); }
+.inspector-run-dot.blocked_external { background: var(--amber); }
+
+.architecture-maintenance-tools > button,
+.architecture-more-menu > summary {
+  min-height: 30px;
+  padding: 4px 9px;
+  font-size: 13px;
+}
+.architecture-maintenance-tools.is-editing {
+  padding: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--soft);
+  border-radius: var(--radius-md);
+}
+.architecture-maintenance-tools.is-editing .tag {
+  color: var(--accent);
+  font-weight: 600;
+}
+.architecture-maintenance-tools .architecture-branch {
+  display: block;
+  max-width: min(24%, 13em);
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.architecture-more-menu { position: relative; }
+.architecture-more-menu > summary { color: var(--ink-secondary); }
+.architecture-more-menu:is([open],:hover) > summary { background: var(--soft); }
+.architecture-more-menu .workbench-menu-content { right: 0; width: 170px; }
+
+.is-rail-collapsed .workbench-project-row { grid-template-columns: 42px; }
+@media (min-width: 721px) and (max-width: 1180px) {
+  .workbench-project-row { grid-template-columns: 44px; }
+}
+@media (max-width: 720px) {
+  .workbench-project-menu .workbench-menu-content { left: 50%; transform: translateX(-50%); }
+}

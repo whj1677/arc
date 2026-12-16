@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { Snapshot, WorkspaceData } from '../shared';
 import { fileCitations, filePurpose } from './file-map';
 import { SourceExcerpt } from './SourceExcerpt';
+import { SourceEditorActions } from './SourceEditorActions';
+import { SymbolList } from './CodeModules';
 
 interface FileSummaryProps {
   data: WorkspaceData;
@@ -11,30 +13,47 @@ interface FileSummaryProps {
   ask: (question: string) => void;
   disabled?: boolean;
   showSource?: boolean;
+  focusLine?: number;
+  chooseFile?: (file: string, indexSnapshotId?: string, line?: number) => void;
 }
 
 // The source IPC verifies the file hash against the requested frozen snapshot.
-function FrozenFile({ snapshotId, path }: { snapshotId: string; path: string }) {
-  const [source, setSource] = useState<{ text: string } | { error: string }>();
+const FrozenFile = React.memo(function FrozenFile({ snapshotId, path, focusLine }: { snapshotId: string; path: string; focusLine?: number }) {
+  const [source, setSource] = useState<{ lines: string[] } | { error: string }>();
+  const highlight = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     let active = true;
     window.arc.invoke<{ text: string }>('source', { source_snapshot_id: snapshotId, path })
-      .then(value => { if (active) setSource(value); })
+      .then(({ text }) => {
+        if (!active) return;
+        const lines = text.split(/\r\n|\n|\r/);
+        if (lines.at(-1) === '') lines.pop();
+        setSource({ lines });
+      })
       .catch(reason => { if (active) setSource({ error: String(reason) }); });
     return () => { active = false; };
   }, [snapshotId, path]);
+  useEffect(() => {
+    highlight.current?.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }, [source, focusLine]);
   return <section className="question-source" aria-label="文件冻结源码">
     <h3>冻结源码</h3>{!source ? <p role="status">正在读取文件…</p> : 'error' in source
-      ? <p role="alert">{source.error}</p> : <pre tabIndex={0}>{source.text}</pre>}
+      ? <p role="alert">{source.error}</p> : <pre tabIndex={0}>{source.lines.map((line, i) => (
+        <span key={i} ref={i + 1 === focusLine ? highlight : undefined} className={i + 1 === focusLine ? 'highlight' : undefined}>
+          <b>{i + 1}</b>{line}{'\n'}
+        </span>
+      ))}</pre>}
   </section>;
-}
+});
 
-export function FileSummary({ data, projectId, snapshot, path, ask, disabled, showSource }: FileSummaryProps) {
+export function FileSummary({ data, projectId, snapshot, path, ask, disabled, showSource, chooseFile, focusLine }: FileSummaryProps) {
   const [expandedCitation, setExpandedCitation] = useState('');
+  const [showSymbols, setShowSymbols] = useState(false);
   const file = snapshot.files.find(f => f.path === path);
   const folder = !file;
   const purpose = filePurpose(data, projectId, snapshot.source_snapshot_id, path, folder);
-  const overview = data.projects.find(p => p.project_id === projectId)?.overview_scenario_id;
+  const project = data.projects.find(p => p.project_id === projectId);
+  const overview = project?.overview_scenario_id;
   const whole = !path && data.explanations.findLast(e => e.scenario_id === overview && e.result.binding.source_snapshot_id === snapshot.source_snapshot_id);
   const citations = purpose ? [] : fileCitations(data, projectId, snapshot.source_snapshot_id, path, folder);
   const count = folder ? snapshot.files.filter(f => !path || f.path.startsWith(path + '/')).length : 0;
@@ -43,12 +62,23 @@ export function FileSummary({ data, projectId, snapshot, path, ask, disabled, sh
       <span className="eyebrow">{folder ? '文件夹作用' : '文件摘要'}</span>
       <h2>{path ? path.split('/').at(-1) : '工程根目录'}</h2>
       <p className="path">{path || snapshot.root_path}</p>
-      {file && showSource && <FrozenFile key={snapshot.source_snapshot_id + '/' + path} snapshotId={snapshot.source_snapshot_id} path={path} />}
+      {file && <>
+        <p className="muted">{file.line_count} 行 · {file.encoding} · {file.bytes} 字节</p>
+        {project && !project.fictional && <SourceEditorActions key={path}
+          location={{ source_snapshot_id: snapshot.source_snapshot_id, path, line: focusLine }}/>}
+        {chooseFile && <details className="file-symbols" open={showSymbols} onToggle={event => setShowSymbols(event.currentTarget.open)}>
+          <summary>本文件符号大纲</summary>
+          {showSymbols && <SymbolList key={snapshot.source_snapshot_id + '/' + path} snapshotId={snapshot.source_snapshot_id}
+            path={path} openFile={(p, line) => chooseFile(p, snapshot.source_snapshot_id, line)}/>}
+        </details>}
+        {(chooseFile || showSource) && <FrozenFile key={snapshot.source_snapshot_id + '/' + path}
+          snapshotId={snapshot.source_snapshot_id} path={path} focusLine={focusLine}/>}
+      </>}
       {purpose ? <>
         <p className="file-purpose">{purpose.node.description}</p>
         <p className="summary-state">{purpose.explanation.source_status === 'current' ? '来源引用 · 结论待核对' : '原快照说明 · 当前目录变化需复核'}</p>
         {[...purpose.node.inputs, ...purpose.node.outputs].map(io => (
-          <div className="io-row" key={io.io_id}><strong>{io.name}</strong><p>{io.description}</p></div>
+          <div className="io-row" key={io.io_id}><strong>{io.name}</strong>{io.description && io.description !== io.name && <p>{io.description}</p>}</div>
         ))}
         <details>
           <summary>说明依据与边界</summary>
@@ -100,7 +130,7 @@ export function FileSummary({ data, projectId, snapshot, path, ask, disabled, sh
           })}
         </section>}
       </>}
-      <p className="muted">{folder ? `本范围索引 ${count} 个文本文件。` : `${file.line_count} 行 · ${file.encoding} · ${file.bytes} 字节。`}</p>
+      {folder && <p className="muted">本范围索引 {count} 个文本文件。</p>}
     </article>
   );
 }

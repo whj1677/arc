@@ -138,7 +138,7 @@ function FeatureExport(props: FeatureProps & { close: () => void }) {
     exportSavedDiagram(window.arc.invoke, { mode: 'feature', options: { explanation, projectName, featureName,
       scenarioTitle, snapshot, diagramView: view, pathId } }, format, resolution)}>
     <div className="scope-box"><strong>{featureName} · {scenarioTitle}</strong><p>走读版本 {explanation.result_id}</p>
-      <p>源码快照 {explanation.result.binding.source_snapshot_id} · 来源状态 {explanation.source_status}</p></div>
+      <p>源码快照 {explanation.result.binding.source_snapshot_id} · 来源状态 {explanation.source_status === 'current' ? '当前快照可核对' : explanation.source_status === 'needs_review' ? '来源待复核' : '待核查'}</p></div>
     <label>图表视图<select aria-label="图表视图" value={view} onChange={e => setView(e.target.value as FeatureDiagramView)}>
       {views.map(v => <option value={v} key={v}>{featureViewNames[v]}</option>)}</select></label>
     {paths.length > 0 && <label>路径<select aria-label="路径" value={pathId} onChange={e => setPath(e.target.value)}>

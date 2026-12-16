@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { AnalysisResult, Explanation, Project, Revision, Run, Scenario, Snapshot, WorkspaceData } from '../shared';
+import type { AnalysisResult, Project, Revision, Run, Scenario, Snapshot, WorkspaceData } from '../shared';
 import { Store, id, now } from './store';
 import { readSource } from './snapshot';
 import { validateResult } from './validation';
@@ -11,20 +11,36 @@ export interface ProjectIoHost {
   readonly resources: string;
   data(): WorkspaceData;
   openProject(rootPath: string, fictional?: boolean, buildConfig?: string): Promise<Project>;
-  addFeature(projectId: string, name: string, question?: string): { feature: any; scenario: Scenario };
+  overview(projectId: string): Scenario;
+  openDiscoveredFeature(projectId: string, resultId: string, nodeId: string): { scenario: Scenario; result_id?: string };
   acceptResult(runId: string, value: unknown, semanticReview?: string, allowFollowups?: boolean): Promise<Run>;
 }
 
 export async function loadDemoProject(host: ProjectIoHost): Promise<Project> {
   const root = path.join(host.resources, 'examples', 'source-fixture');
   const project = await host.openProject(root, true);
-  const already = host.store.all<Explanation>('explanation').find(e => e.result.binding.project_id === project.project_id);
-  if (already) return project;
+  if (!project.overview_scenario_id) {
+    project.name = '演示 · 配置应答与持久化';
+    host.store.put('project', project.project_id, project);
+  }
+  const overview = host.overview(project.project_id);
+  project.overview_scenario_id = overview.scenario_id;
+  const cached = host.store.latestOverview(project);
+  const overviewResultId = cached?.result.binding.source_snapshot_id === project.snapshot_id
+    ? cached.result_id
+    : await acceptDemoResult(host, project, overview, 'demo-overview.json');
+  const feature = host.openDiscoveredFeature(project.project_id, overviewResultId, 'feat-config-ack');
+  if (!feature.result_id) await acceptDemoResult(host, project, feature.scenario, 'analysis-result.json');
+  return project;
+}
 
-  project.name = '演示 · 配置应答与持久化';
-  host.store.put('project', project.project_id, project);
-  const { scenario } = host.addFeature(project.project_id, '配置更新', 'ACK_OK 是否代表参数已持久化？');
-  const result = JSON.parse(await fs.readFile(path.join(host.resources, 'examples', 'analysis-result.json'), 'utf8')) as AnalysisResult;
+async function acceptDemoResult(host: ProjectIoHost, project: Project, scenario: Scenario, file: string): Promise<string> {
+  let result: AnalysisResult;
+  try {
+    result = JSON.parse(await fs.readFile(path.join(host.resources, 'examples', file), 'utf8'));
+  } catch (error) {
+    throw new Error(`内置演示结果校验失败：结果校验失败，无法读取 ${file}：${(error as Error).message}`);
+  }
   const runId = id('demo-run');
   const run: Run = {
     binding: {
@@ -55,7 +71,7 @@ export async function loadDemoProject(host: ProjectIoHost): Promise<Project> {
   if (accepted.status !== 'completed') {
     throw new Error(`内置演示结果校验失败：${accepted.error || accepted.status}`);
   }
-  return project;
+  return rebound.result_id;
 }
 
 export async function exportProjectBundle(host: ProjectIoHost, projectId: string, file: string): Promise<string> {

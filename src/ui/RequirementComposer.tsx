@@ -246,7 +246,7 @@ export function RequirementComposer({projectId,disabledProject,context,snapshotF
       <textarea id="development-goal" aria-label="开发任务" ref={goalInput} value={goal} required disabled={busy}
         placeholder="用自然语言说明业务目标即可，例如：给订单增加满减和 VIP10 优惠券；非法券不能扣库存。"
         onChange={e=>onGoalChange(e.target.value)} onKeyDown={e=>{
-          if(e.ctrlKey&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}
+          if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}
         }}/>
       <div className="composer-starters" role="group" aria-label="需求起草工具">{starters.map(([label,starter,addition])=>
         <button type="button" key={label} disabled={busy} aria-pressed={activeStarter===label} onClick={()=>{
@@ -353,8 +353,8 @@ export function RequirementComposer({projectId,disabledProject,context,snapshotF
     </div>
     <div className="composer-footer"><small>{fastMode?'仅允许修改指定文件。宿主未运行验证时，仍执行独立审查。':'只读分析不改代码，先列出关联实现、影响范围与待决规则供你拍板'}</small>
       <div>{onCancel&&<button type="button" className="composer-link" disabled={busy} onClick={onCancel}>取消</button>}
-        <button type="submit" className="primary" aria-keyshortcuts="Control+Enter" disabled={submitDisabled}>{busy?'正在提交…':fastMode?'快速直改并验证':'分析影响与待决问题'}
-          <kbd aria-hidden="true">Ctrl+Enter</kbd></button></div>
+        <button type="submit" className="primary" aria-keyshortcuts="Control+Enter Meta+Enter" disabled={submitDisabled}>{busy?'正在提交…':fastMode?'快速直改并验证':'分析影响与待决问题'}
+          <kbd aria-hidden="true">Ctrl/⌘+Enter</kbd></button></div>
     </div>
   </form>;
 }

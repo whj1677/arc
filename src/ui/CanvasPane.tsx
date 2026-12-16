@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type {
   AnalysisResult,
   Explanation,
@@ -32,11 +32,14 @@ import { functionPathPosition } from './feature-reading-model';
 import type { AnalysisMode } from './discovery-state';
 import { runEngineName } from './activity';
 import { ScrollPanel } from './workbench-primitives';
+import { CodeModules } from './CodeModules';
+import { AnalysisError } from './AnalysisError';
 
 export interface CanvasPaneProps {
   editor?: ArchitectureEditor;
   onReviewResolved?: (item: ReviewItem) => void;
   architectureResult?: AnalysisResult;
+  architectureSourceSwitcher?: React.ReactNode;
   freshness?: ExplanationFreshness;
   refreshAndAnalyze: () => void;
   data: WorkspaceData;
@@ -85,7 +88,11 @@ export interface CanvasPaneProps {
   selectReading: (id: string) => void;
   navigateFeature: (view: string) => void;
   readingStep: (stepId: string) => void;
-  chooseFile: (file: string, indexSnapshotId?: string) => void;
+  chooseFile: (file: string, indexSnapshotId?: string, line?: number) => void;
+  onOpenFunctionCalls: (target: string) => void;
+  onOpenFunctionSequence: (target: string) => void;
+  hideBottomSelection: boolean;
+  showRun: () => void;
   select: (id: string) => void;
   switchView: (view: string, overrides?: Partial<ReadingState>) => void;
   navigateView: (view: string) => void;
@@ -95,10 +102,48 @@ export interface CanvasPaneProps {
   taskOverlay?: (TaskArchitectureOverlay & { onClear: () => void; onReturnTask: () => void }) | null;
 }
 
+function OverviewStart({ running, latestRun, authRequired, waitingMcp, disabled, showRun, showSettings, editor, analyze }:
+  Pick<CanvasPaneProps, 'running' | 'latestRun' | 'waitingMcp' | 'showRun' | 'editor'> & {
+    authRequired: boolean; disabled: boolean; showSettings: () => void; analyze: () => void;
+  }) {
+  const status = running?.status ?? latestRun?.status;
+  const blocked = status === 'blocked_external';
+  const failed = status === 'failed';
+  const cancelled = status === 'cancelled';
+  const needsLogin = authRequired || /auth_required|尚未登录|请先登录/.test(latestRun?.error ?? '');
+  const heading = running
+    ? waitingMcp ? '等待 Agent 对话领取' : running.status === 'cancel_requested' ? '正在停止分析' : '工程分析进行中'
+    : blocked ? needsLogin ? `需要登录 ${latestRun?.provider_id === 'dsh' ? 'DeepSeek Harness' : 'Codex'} 后继续分析` : '尚未配置可用的 AI 分析引擎'
+    : failed ? '这次分析未完成' : cancelled ? '上次分析已停止' : '工程已就绪';
+  return <section className="offline-start" aria-label="工程分析">
+    <div role="status">
+      <h2>{heading}</h2>
+      {running && <progress aria-label="分析进行中" />}
+      {(blocked || failed) && latestRun?.error && <AnalysisError error={latestRun.error} />}
+    </div>
+    <div className="row">
+      {running ? <>
+        <button onClick={showRun}>查看分析进度</button>
+        {waitingMcp && <button onClick={showSettings}>查看接入方法</button>}
+      </> : blocked ? <>
+        <button className="primary" onClick={showSettings}>配置 / 登录 AI 引擎</button>
+        <button disabled={disabled} onClick={analyze}>重试分析</button>
+      </> : <>
+        {failed && <button onClick={showRun}>查看详细日志</button>}
+        <button className="primary" disabled={disabled} onClick={analyze}>
+          {failed ? '重试分析' : cancelled ? '重新分析' : '使用 AI 分析工程'}
+        </button>
+      </>}
+      {!running && <button disabled={!editor?.doc || editor.maintenanceBusy} onClick={() => editor?.enterEditMode()}>手动新建空白架构</button>}
+    </div>
+  </section>;
+}
+
 export function CanvasPane({
   editor,
   onReviewResolved,
   architectureResult,
+  architectureSourceSwitcher,
   data,
   freshness,
   refreshAndAnalyze,
@@ -148,6 +193,10 @@ export function CanvasPane({
   navigateFeature,
   readingStep,
   chooseFile,
+  onOpenFunctionCalls,
+  onOpenFunctionSequence,
+  hideBottomSelection,
+  showRun,
   select,
   switchView,
   navigateView,
@@ -157,6 +206,23 @@ export function CanvasPane({
   taskOverlay,
 }: CanvasPaneProps) {
   const [archZoomable, setArchZoomable] = useState(true);
+  const canvas = useRef<HTMLElement>(null);
+  function fitCanvas() {
+    const surface = canvas.current?.querySelector<HTMLElement>('[data-zoom-surface]');
+    const diagram = surface?.querySelector('[data-zoom-content]') ?? surface;
+    const panel = surface?.closest('.panel-scroll');
+    if (!surface || !diagram || !panel) return;
+    const width = surface.matches('svg') ? panel.clientWidth : surface.clientWidth;
+    const bounds = diagram.getBoundingClientRect();
+    const header = surface.querySelector('[data-zoom-sticky]')?.getBoundingClientRect().height ?? 0;
+    const zoom = diagram.matches('svg')
+      ? clampZoom(reading.zoom * Math.min((width - 4) / bounds.width, (panel.clientHeight - 24) / (bounds.height + header)))
+      : clampZoom(Math.min(1, reading.zoom * width / surface.scrollWidth));
+    if (!Number.isFinite(zoom)) return;
+    patch({ zoom });
+    surface.scrollTo(0, 0);
+    panel.scrollTo(0, 0);
+  }
   const [exportResultId, setExportResultId] = useState('');
   const canExportFeature = useMemo(() => reading.entrance === 'walk' && !!explanation && availableFeatureViews(explanation).length > 0,
     [explanation, reading.entrance]);
@@ -166,6 +232,8 @@ export function CanvasPane({
       key={editor?.doc?.id ?? result.result_id}
       editor={editor}
       projectName={project?.name}
+      fictional={project?.fictional}
+      featureNames={Object.fromEntries(data.features.filter(f => f.project_id === projectId).map(f => [f.feature_id, f.name]))}
       openEvidence={evidence}
       onReviewResolved={onReviewResolved}
       result={result}
@@ -241,7 +309,7 @@ export function CanvasPane({
     patch({ expanded: reading.expanded.includes(id) ? reading.expanded.filter(x => x !== id) : [...reading.expanded, id] });
 
   return (
-    <main className={overviewSections ? 'canvas overview-canvas' : 'canvas'}>
+    <main ref={canvas} className={overviewSections ? 'canvas overview-canvas' : 'canvas'}>
       {explanation && exportResultId === explanation.result_id && <DiagramExportDialog mode="feature" explanation={explanation}
         projectName={project?.name ?? projectId} featureName={featureName ?? scenario?.title ?? ''} scenarioTitle={scenario?.title ?? ''}
         snapshot={data.snapshots.find(s => s.source_snapshot_id === explanation.result.binding.source_snapshot_id)}
@@ -264,10 +332,10 @@ export function CanvasPane({
             {analysisResult && (
               <span className="tag">
                 {data.runs.find(r => r.binding.run_id === analysisResult.binding.run_id)?.origin === 'manual_import'
-                  ? '手动导入 · 非联调'
+                  ? '已导入的分析结果'
                   : analysisResult.fictional
                     ? '演示'
-                    : '真实返回'}{' '}
+                    : 'AI 分析结果'}{' '}
                 · {analysisResult.gaps.length ? '部分覆盖' : '已返回说明'}
               </span>
             )}
@@ -278,7 +346,10 @@ export function CanvasPane({
       )}
 
       <ScrollPanel positions={reading.scroll} restoreKey={loadedKey + ':' + (result?.result_id || '')} onPosition={savePosition} name={`canvas-${reading.view}`}>
-        {editor?.loadError && <div role="alert">架构加载失败 · {editor.loadError} <button onClick={() => void editor.load()}>重新加载</button></div>}
+        {architectureCanvas && architectureSourceSwitcher}
+        {snapshot?.git_ignore_fallback && !project?.fictional && <p className="code-module-note">当前未检测到 Git，已使用内置 .gitignore 规则过滤快照</p>}
+        {editor?.loadError && !data.project_freshness?.[projectId]?.workspace_missing &&
+          <div role="alert">架构加载失败 · {editor.loadError} <button onClick={() => void editor.load()}>重新加载</button></div>}
         {architectureResult && !analysisResult && (waitingMcp || running || latestRun?.status === 'failed') && (
           <p role="status">{waitingMcp ? '等待 Agent 对话领取' : running ? '工程分析进行中' : '工程分析未完成，请查看分析进度。'}
             {waitingMcp && <button onClick={showMcp}>查看接入方法</button>}
@@ -289,7 +360,8 @@ export function CanvasPane({
             explanation={catalogExplanation}
             data={data}
             projectId={projectId}
-            busy={pending || !!indexes[projectId] || !!project?.fictional}
+            canRead={!pending && !indexes[projectId]}
+            canInvokeAi={!project?.fictional}
             open={id => void openCapability(id)}
             addFeatureFromScope={addFeatureFromScope}
             fillPending={ids => void fillPending(ids)}
@@ -317,7 +389,7 @@ export function CanvasPane({
             onSource={evidence_id => patch({ evidence_id })}
           />
         ) : featureReading && result && readingGuide ? (
-          <ZoomSurface reflow zoom={reading.zoom} change={zoom => patch({ zoom })}>
+          <ZoomSurface reflow zoom={reading.zoom} change={zoom => patch({ zoom })} onFit={fitCanvas}>
             <FeatureReading
               onExport={canExportFeature ? () => setExportResultId(explanation!.result_id) : undefined}
               zoom={reading.zoom}
@@ -332,6 +404,8 @@ export function CanvasPane({
               onSelect={selectReading}
               onNavigate={navigateFeature}
               onStep={readingStep}
+              onOpenFunctionCalls={onOpenFunctionCalls}
+              onOpenFunctionSequence={onOpenFunctionSequence}
             />
           </ZoomSurface>
         ) : featureReading && reading.view === 'files' ? (
@@ -341,7 +415,7 @@ export function CanvasPane({
             <button onClick={() => navigateFeature('timeline')}>返回业务流程</button>
           </section>
         ) : reading.view === 'files' && sourceSnapshot ? (
-          <ZoomSurface reflow zoom={reading.zoom} change={zoom => patch({ zoom })}>
+          <ZoomSurface reflow zoom={reading.zoom} change={zoom => patch({ zoom })} onFit={fitCanvas}>
             <FileMap
               files={sourceSnapshot.files}
               analyzedPaths={analyzedPaths}
@@ -356,6 +430,7 @@ export function CanvasPane({
           </ZoomSurface>
         ) : result ? (
           <ZoomSurface
+            onFit={fitCanvas}
             reflow={['system', 'map', 'timeline', 'composition', 'topicmap', 'modules', 'dependencies', 'functions'].includes(reading.view)}
             zoom={reading.zoom}
             change={zoom => patch({ zoom })}
@@ -447,10 +522,11 @@ export function CanvasPane({
                   </details>
                 )}
                 <FunctionChain
+                  hideBottomSelection={hideBottomSelection}
                   graphActions={graphActions}
                   showModeSwitch={showModeSwitch}
                   mode={reading.function_mode || 'calls'}
-                  onModeChange={function_mode => patch({ function_mode })}
+                  onModeChange={function_mode => switchView('functions', { function_mode })}
                   result={result}
                   selected={reading.selected}
                   select={select}
@@ -484,6 +560,16 @@ export function CanvasPane({
               />
             )}
           </ZoomSurface>
+        ) : project && reading.entrance === 'overview' && reading.view === 'system' ? (
+          <section className="offline-overview">
+            <OverviewStart running={running} latestRun={latestRun} waitingMcp={waitingMcp}
+              authRequired={data.providers.some(p => p.provider_id === latestRun?.provider_id && p.status === 'auth_required')}
+              showRun={showRun} showSettings={showMcp} editor={editor}
+              disabled={pending || !!indexes[projectId] || project.fictional} analyze={() => void requestAnalysis(true)} />
+            <h2>静态项目地图（本地 Tree-sitter 索引 · 离线即用）</h2>
+            <CodeModules key={project.snapshot_id} snapshotId={project.snapshot_id}
+              openFile={(path, line) => chooseFile(path, project.snapshot_id, line)} search={search} />
+          </section>
         ) : waitingMcp ? (
           <section className="mcp-waiting" aria-label="等待 Agent 领取">
             <span className="eyebrow">已准备{reading.entrance === 'overview' ? '工程全貌' : '所选功能'} · 尚未开始分析</span>
@@ -557,6 +643,7 @@ export function CanvasPane({
       {showZoomFloat && (
         <div className="canvas-zoom-float" role="group" aria-label="画布缩放">
           <small className="zoom-hint">Ctrl＋滚轮</small>
+          <button onClick={fitCanvas}>适应</button>
           <button className="icon" aria-label="缩小画布" title="缩小画布" disabled={reading.zoom <= zoomBounds.min} onClick={() => patch({ zoom: clampZoom(reading.zoom - 0.1) })}>
             <svg className="arc-ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
               <path d="M3.5 8h9" />

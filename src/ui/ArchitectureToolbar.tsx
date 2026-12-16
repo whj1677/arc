@@ -58,11 +58,14 @@ function AddItem({ kind, doc, editor, finish, cancel }: {
   </form>;
 }
 
-export function ArchitectureToolbar({ editor, doc, width, select, openExport, openEvidence, onReviewResolved }: ArchitectureReviewActions & {
+export function ArchitectureToolbar({ editor, doc, width, select, openExport, openEvidence, onReviewResolved, fictional, featureNames }: ArchitectureReviewActions & {
   editor: ArchitectureEditor; doc: ArchitectureDocument; width: number; select: (id: string) => void;
   openExport: () => void;
+  fictional?: boolean;
+  featureNames?: Record<string, string>;
 }) {
-  const [panel, setPanel] = useState<'module' | 'relation' | 'hidden' | 'updates' | null>(null);
+  const [panel, setPanel] = useState<'module' | 'relation' | 'hidden' | 'versions' | 'updates' | null>(null);
+  const [cancelError, setCancelError] = useState('');
   const [version, setVersion] = useState({ head: doc.version, selected: doc.version });
   const selectedVersion = version.head === doc.version ? version.selected : doc.version;
   const hiddenModules = doc.modules.filter(m => m.hidden), hiddenRelations = doc.relations.filter(r => r.hidden);
@@ -83,6 +86,15 @@ export function ArchitectureToolbar({ editor, doc, width, select, openExport, op
     : execution === 'partial' ? '部分范围已完成分析，仍有失败项或待复核建议。' : executionLabel;
   const remaining = saved.review_items.filter(i => i.status === 'pending' || i.status === 'deferred').length;
   const toggleUpdates = () => setPanel(panel === 'updates' ? null : 'updates');
+  const updateDisabled = fictional ? '示例工程不支持分析更新。' : !saved.baseline ? '请先完成工程分析并建立维护基线。' : '';
+  async function stopUpdate() {
+    setCancelError('');
+    try {
+      await window.arc.invoke('architecture_update_cancel', { project_id: saved.project_id, branch_key: saved.branch_key });
+    } catch (error) {
+      setCancelError((error as Error).message);
+    }
+  }
   const warnings = <>
     {editor.branchNotice && <p role="status" className="architecture-update-warning">{editor.branchNotice}</p>}
     {stale && <p className="architecture-update-warning" role="alert">{saved.last_update!.stale_reason ?? '分析期间工作区已变化，请重新检查更新。'}</p>}
@@ -97,35 +109,58 @@ export function ArchitectureToolbar({ editor, doc, width, select, openExport, op
   }
   const status = saving ? '保存中...' : editor.saveState === 'error' ? '保存失败' : editor.dirty ? '未保存'
     : editor.saveState === 'saved' ? '保存成功' : doc.version ? '已保存 v' + doc.version : '未保存';
+  const saveStatus = <span role="status" className={'architecture-save-status ' + editor.saveState} title={editor.saveError}>{status}</span>;
+  const hidden = hiddenCount > 0 && <button aria-expanded={panel === 'hidden'} onClick={() => setPanel(panel === 'hidden' ? null : 'hidden')}>
+    {editor.editMode ? '已隐藏' : '已隐藏项目'} {hiddenCount}
+  </button>;
+  const exportButton = <button disabled={!editor.savedDoc?.version && !editor.dirty} onClick={openExport}>导出图表</button>;
   return <div className="architecture-maintenance">
-    <fieldset className="architecture-maintenance-tools" disabled={saving} aria-label="架构维护">
-      <span className="tag" title="当前分支">{doc.branch_key}</span>
-      <button disabled={!editor.savedDoc?.version && !editor.dirty} onClick={openExport}>导出</button>
+    <fieldset className={'architecture-maintenance-tools' + (editor.editMode ? ' is-editing' : '')} disabled={saving} aria-label="架构维护">
       {editor.editMode ? <>
-        <button disabled={editor.maintenanceBusy} onClick={() => setPanel('module')}>新增模块</button>
-        <button disabled={editor.maintenanceBusy || !doc.modules.length} onClick={() => setPanel('relation')}>新增关系</button>
+        <span className="tag">编辑模式</span>
+        <button disabled={editor.maintenanceBusy} onClick={() => setPanel('module')}><span aria-hidden="true">＋ </span>新增模块</button>
+        <button disabled={editor.maintenanceBusy || !doc.modules.length} onClick={() => setPanel('relation')}><span aria-hidden="true">＋ </span>新增关系</button>
         <button disabled={editor.maintenanceBusy} onClick={() => editor.applyAutoLayout(width)}>自动布局</button>
-        <button className="primary" disabled={!editor.dirty || busy} onClick={() => { setPanel(null); void editor.saveDraft(); }}>保存</button>
+        {hidden}
+        {exportButton}
+        {saveStatus}
         <button disabled={editor.maintenanceBusy} onClick={() => { setPanel(null); editor.cancelEdit(); }}>取消</button>
-      </> : <button className="primary" disabled={editor.maintenanceBusy} onClick={() => editor.enterEditMode()}>编辑架构</button>}
-      <span role="status" className={'architecture-save-status ' + editor.saveState} title={editor.saveError}>{status}</span>
-      {editor.versions.length > 0 && <><select aria-label="版本" value={selectedVersion} onChange={e => setVersion({ head: doc.version, selected: Number(e.target.value) })}>
-        {editor.versions.map(v => <option key={v.version} value={v.version}>版本 v{v.version}</option>)}
-      </select><button disabled={editor.dirty || busy} onClick={() => { setPanel(null); void editor.restoreVersion(selectedVersion); }}>恢复</button></>}
-      {hiddenCount > 0 && <button aria-expanded={panel === 'hidden'} onClick={() => setPanel(panel === 'hidden' ? null : 'hidden')}>已隐藏 {hiddenCount}</button>}
-      <button disabled={busy} onClick={() => { setPanel('updates'); void editor.checkUpdates(); }}>检查更新</button>
-      <button disabled={busy || editor.dirty} title={editor.dirty ? '请先保存或取消草稿，再更新受影响部分。' : undefined}
-        onClick={() => { setPanel('updates'); void editor.updateAffected(); }}>更新受影响部分</button>
-      <button aria-expanded={panel === 'updates'} onClick={toggleUpdates}>待复核 ({remaining})</button>
-      <button className={'architecture-execution-pill ' + execution} title={statusTitle} aria-expanded={panel === 'updates'}
-        onClick={toggleUpdates}>{executionLabel}</button>
-      {editor.updateBusy === 'checking' && <span role="status">正在检查变化…</span>}
-      {editor.updateBusy === 'resolving' && <span role="status">正在保存复核决定…</span>}
+        <button className="primary" disabled={!editor.dirty || busy} onClick={() => { setPanel(null); void editor.saveDraft(); }}>保存</button>
+      </> : <>
+        <span className="tag architecture-branch" title={'当前分支 · ' + doc.branch_key}>{doc.branch_key}</span>
+        <button className={'architecture-execution-pill ' + execution} title={statusTitle} aria-expanded={panel === 'updates'}
+          onClick={toggleUpdates}>{executionLabel}</button>
+        {remaining > 0 && <button aria-expanded={panel === 'updates'} onClick={toggleUpdates}>待复核 ({remaining})</button>}
+        {editor.updateBusy === 'updating' && <button onClick={stopUpdate}>停止更新</button>}
+        {editor.updateBusy === 'checking' && <span role="status">正在检查变化…</span>}
+        {editor.updateBusy === 'resolving' && <span role="status">正在保存复核决定…</span>}
+        {editor.saveState !== 'idle' && saveStatus}
+        {exportButton}
+        <button className="primary" disabled={editor.maintenanceBusy} onClick={() => { setPanel(null); editor.enterEditMode(); }}>编辑架构</button>
+        <details className="architecture-more-menu">
+          <summary>维护与版本 <span aria-hidden="true">▾</span></summary>
+          <div className="workbench-menu-content" onClick={e => { e.currentTarget.closest('details')!.open = false; }}>
+            <button disabled={busy || fictional} title={fictional ? updateDisabled : undefined} onClick={() => { setPanel('updates'); void editor.checkUpdates(); }}>检查更新</button>
+            <button disabled={busy || !!updateDisabled} title={updateDisabled || undefined}
+              onClick={() => { setPanel('updates'); setCancelError(''); void editor.updateAffected(); }}>更新受影响部分</button>
+            <button disabled={!editor.versions.length} aria-expanded={panel === 'versions'} onClick={() => setPanel(panel === 'versions' ? null : 'versions')}>版本历史</button>
+            {hidden}
+            <button aria-expanded={panel === 'updates'} onClick={toggleUpdates}>更新与复核面板</button>
+          </div>
+        </details>
+      </>}
     </fieldset>
+    {panel === 'versions' && !editor.editMode && <section className="row" aria-label="版本历史">
+      <select aria-label="版本" value={selectedVersion} onChange={e => setVersion({ head: doc.version, selected: Number(e.target.value) })}>
+        {editor.versions.map(v => <option key={v.version} value={v.version}>版本 v{v.version}</option>)}
+      </select>
+      <button disabled={saving || busy} onClick={() => { setPanel(null); void editor.restoreVersion(selectedVersion); }}>恢复</button>
+    </section>}
+    {cancelError && editor.updateBusy === 'updating' && <p className="architecture-error" role="alert">{cancelError}</p>}
     {editor.saveError && <p className="architecture-error" role="alert">{editor.saveError}</p>}
     {editor.updateError && <p className="architecture-update-warning" role="alert">{editor.updateError}</p>}
     {panel === 'updates' ? <ArchitectureUpdatePanel editor={editor} doc={saved} openEvidence={openEvidence}
-      onReviewResolved={onReviewResolved} warnings={warnings}/> : warnings}
+      onReviewResolved={onReviewResolved} warnings={warnings} featureNames={featureNames}/> : warnings}
     {panel === 'hidden' && hiddenCount > 0 && <section className="architecture-hidden-panel" aria-label="已隐藏项目">
       {hiddenModules.map(m => <div key={m.id}>{m.name}<button disabled={editor.maintenanceBusy} onClick={() => restoreHidden('module', m.id)}>恢复显示</button></div>)}
       {hiddenRelations.map(r => <div key={r.id}>{r.label}<button disabled={editor.maintenanceBusy} onClick={() => restoreHidden('relation', r.id)}>恢复显示</button></div>)}

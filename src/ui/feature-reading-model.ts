@@ -164,6 +164,48 @@ export function functionPathPosition(r:ReadingState,result:AnalysisResult,pathId
   return {...r,function_path:pathId,reading_path:result.reading_guide?.paths.some(p=>p.id===pathId)?pathId:r.reading_path,reading_focus:'',selected:nodeId,file:'',evidence_id:'',detail_tab:'details'};
 }
 
+// Match the recorded occurrence before falling back to a shared function or source file.
+export function diagramSelection(result: AnalysisResult, reading: ReadingState, view: string,
+  mode = reading.function_mode ?? 'calls', target = reading.selected): Partial<ReadingState> {
+  if (!target || !['timeline', 'collaboration', 'functions'].includes(view)) return {};
+  const guide = featureReadingModel(result);
+  const links = guideStepLinks(result, guide);
+  const call = selectedCallStep(result, target);
+  const nodeId = call?.step.to_node_id ?? target;
+  const pathId = call?.path.id ?? (reading.view === 'functions' ? reading.function_path : reading.reading_path);
+  const path = guide.paths.find(p => p.id === pathId);
+  const role = guide.roles.find(r => target === 'role:' + r.id);
+  const handoff = guide.handoffs.find(h => target === 'handoff:' + h.id);
+  const candidates = guide.steps.filter(s => s.node_ids.includes(nodeId) || (role && (
+    s.node_ids.includes(role.id) || s.actor === role.title || guide.files.some(f => role.files.includes(f.path) && f.step_ids.includes(s.id))
+  )) || s.evidence_ids.some(id => role?.evidence_ids.includes(id) || handoff?.evidence_ids.includes(id)));
+  const step = guide.steps.find(s => 'step:' + s.id === target || links.get(s.id)?.step_key === target || handoff?.id === s.id)
+    ?? candidates.find(s => path?.step_ids.includes(s.id)) ?? candidates[0];
+  const businessPath = step && (path?.step_ids.includes(step.id) ? path : guidePathForStep(guide, step.id));
+  if (view === 'timeline') return step ? { selected: 'step:' + step.id, reading_path: businessPath?.id } : {};
+  if (view === 'collaboration') {
+    if (role || handoff) return { selected: target };
+    if (!step) return {};
+    const match = guide.handoffs.find(h => h.id === step.id);
+    const roles = guide.roles.filter(r => !businessPath || businessPath.role_ids.includes(r.id));
+    const actor = roles.find(r => step.node_ids.includes(r.id) || r.title === step.actor)
+      ?? roles.find(r => r.evidence_ids.some(id => step.evidence_ids.includes(id)))
+      ?? roles.find(r => guide.files.some(f => r.files.includes(f.path) && f.step_ids.includes(step.id)));
+    const selected = match ? 'handoff:' + match.id : actor ? 'role:' + actor.id : '';
+    return { selected, reading_path: businessPath?.id };
+  }
+  const direct = result.nodes.find(n => n.node_id === target && n.kind === 'function');
+  const link = !direct && step ? links.get(step.id) : undefined;
+  const event = call?.step ?? link;
+  const node = direct?.node_id ?? event?.to_node_id ?? step?.node_ids.find(id => result.nodes.some(n => n.node_id === id && n.kind === 'function'));
+  if (!node) return {};
+  const key = call ? target : link?.step_key;
+  const selected = key && event && (mode === 'time' || ['call', 'callback', 'dispatch'].includes(event.kind)) ? key : node;
+  const walks = result.function_walkthroughs?.filter(w => w.entry_node_id === node || w.steps.some(s => s.to_node_id === node || s.from_node_id === node));
+  const function_path = call?.path.id ?? walks?.find(w => w.id === (businessPath?.id || pathId))?.id ?? walks?.[0]?.id ?? '';
+  return { selected, function_path, reading_path: guide.paths.some(p => p.id === function_path) ? function_path : reading.reading_path };
+}
+
 export function featureViewPosition(r:ReadingState,view:string,sourceSnapshotId:string):ReadingState|null {
   if(r.entrance!=='walk'||!featureViews.some(([id])=>id===view))return null;
   // Page-local positions must never restore a different explanation version.

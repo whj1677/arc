@@ -58,6 +58,7 @@ export interface DetailPaneProps {
   pending: boolean;
   indexes: Record<string, any>;
   result?: AnalysisResult;
+  explanationResultId: string | null;
   readingGuide?: ReadingGuide;
   readingEvidence?: readonly SourceEvidence[];
   selectedNode?: AnalysisResult['nodes'][number];
@@ -67,6 +68,8 @@ export interface DetailPaneProps {
   activeObject?: AnalysisResult['nodes'][number] | AnalysisResult['edges'][number];
   sourceSnapshot?: Snapshot;
   selectedFile: string;
+  focusLine?: number;
+  chooseFile: (file: string, indexSnapshotId?: string, line?: number) => void;
   selectedEvidence?: SourceEvidence;
   development?: { content: React.ReactNode; open: boolean; toggle: () => void };
   overviewReviewGaps: AnalysisResult['gaps'];
@@ -89,6 +92,9 @@ export interface DetailPaneProps {
   evidence: (item: SourceEvidence) => void;
   readingFile: (file: string) => void;
   readingStep: (stepId: string) => void;
+  onOpenFunctionCalls: (target: string) => void;
+  onOpenFunctionSequence: (target: string) => void;
+  onOpenBusinessStep: (stepId: string) => void;
   inspectComponent: (id: string) => void;
   openFeature: (id: string) => void;
   askHere: () => void;
@@ -96,6 +102,7 @@ export interface DetailPaneProps {
   reload: () => Promise<WorkspaceData>;
   showMcp: () => void;
   showDesktop: () => void;
+  desktopReady: (id: string) => Promise<boolean>;
   viewCompleted: () => void;
   requestAnalysis: (overview?: boolean) => Promise<void>;
   action: <T>(fn: () => Promise<T>, message?: string) => Promise<T | undefined>;
@@ -127,6 +134,7 @@ export function DetailPane({
   pending,
   indexes,
   result,
+  explanationResultId,
   readingGuide,
   readingEvidence,
   selectedNode,
@@ -136,6 +144,8 @@ export function DetailPane({
   activeObject,
   sourceSnapshot,
   selectedFile,
+  focusLine,
+  chooseFile,
   selectedEvidence,
   development,
   overviewReviewGaps,
@@ -158,6 +168,9 @@ export function DetailPane({
   evidence,
   readingFile,
   readingStep,
+  onOpenFunctionCalls,
+  onOpenFunctionSequence,
+  onOpenBusinessStep,
   inspectComponent,
   openFeature,
   askHere,
@@ -165,6 +178,7 @@ export function DetailPane({
   reload,
   showMcp,
   showDesktop,
+  desktopReady,
   viewCompleted,
   requestAnalysis,
   action,
@@ -193,20 +207,9 @@ export function DetailPane({
                       : '关系说明'
                     : '当前说明';
 
-  const tabs =
-    walkthroughInspector || reading.view === 'files' && !featureReading
-      ? [
-          ['details', '说明'],
-          ['questions', '提问'],
-          ['evidence', '依据'],
-        ]
-      : [
-          ['details', '说明'],
-          ['questions', '提问'],
-          ['evidence', '依据'],
-          ['agent', '分析进度'],
-          ['history', '历史'],
-        ];
+  const tabs = [['details', '说明'], ['questions', '提问'], ['evidence', '依据']];
+  const runStatus = running?.status || activityRun?.status || (waitingMcp ? 'waiting_agent' : '');
+  const persistedResult = sceneExplanations.find(e => e.result_id === explanationResultId)?.result;
 
   const summaryRequest = React.useRef<(question: string) => void>(null);
   const [correctionKey, setCorrectionKey] = React.useState('');
@@ -217,7 +220,7 @@ export function DetailPane({
     loadedKey +
     ':' +
     (result?.result_id || '') +
-    (reading.detail_tab === 'agent'
+    (reading.view === 'files' && reading.detail_tab === 'details' ? ':' + selectedFile : reading.detail_tab === 'agent'
       ? ':' + activityFocus
       : (featureReading || businessReading || systemReading || reading.view === 'functions') && reading.detail_tab === 'details'
         ? ':' + reading.selected
@@ -239,11 +242,8 @@ export function DetailPane({
           await window.arc.invoke('annotate', {
             scenario_id: scenarioId,
             text: clue,
-            result_id: result?.result_id || null,
-            ...(walkthroughInspector && questionLocation.target.kind !== 'feature' ? { target: questionLocation.target } : {
-              object_id: functionStep?.step.to_node_id || selectedNode?.node_id || selectedEdge?.edge_id || null,
-              object_kind: selectedEdge ? 'edge' : 'node',
-            }),
+            result_id: explanationResultId,
+            ...(questionLocation.target.kind !== 'feature' && { target: questionLocation.target }),
           });
           setClue('');
           setCorrectionKey('');
@@ -267,19 +267,20 @@ export function DetailPane({
 
   return (
     <section className={`detail${walkthroughInspector ? ' walkthrough-inspector' : ''}`}>
-      <div className={`pane-heading${walkthroughInspector ? ' inspector-heading' : ''}`}>
+      <div className="pane-heading inspector-heading">
         <span>{paneTitle}</span>
-        {walkthroughInspector && <div className="inspector-utilities">
+        <div className="inspector-utilities">
           <button className={`quiet${reading.detail_tab === 'agent' ? ' selected' : ''}`} aria-label="分析进度"
             aria-pressed={reading.detail_tab === 'agent'} onClick={showRun}>
-            {(running || (activityRun && activeStatuses.has(activityRun.status)) || waitingMcp) && <span className="inspector-run-dot" title="任务进行中" aria-hidden="true" />}
+            {(activeStatuses.has(runStatus) || runStatus === 'failed' || runStatus === 'blocked_external') &&
+              <span className={'inspector-run-dot ' + runStatus} title={statuses[runStatus]} aria-hidden="true" />}
             分析进度
           </button>
           <button className={`quiet${reading.detail_tab === 'history' ? ' selected' : ''}`} aria-label="历史" aria-description={`${sceneExplanations.length} 个说明版本`}
             aria-pressed={reading.detail_tab === 'history'} onClick={() => patch({ detail_tab: 'history' })}>
             历史 <span className="inspector-version-count">{sceneExplanations.length}</span>
           </button>
-        </div>}
+        </div>
         <button
           className={`icon ${reading.pinned ? 'selected' : ''}`}
           aria-label={reading.pinned ? '解除固定详情' : '固定详情'}
@@ -292,18 +293,7 @@ export function DetailPane({
           </svg>
           {walkthroughInspector && reading.pinned && <span>已固定 · 解除固定</span>}
         </button>
-        {(architectureReading || featureReading || reading.view === 'functions') && !detailDrawer && (
-          <button
-            className="icon"
-            aria-label="收起详情"
-            onClick={() => {
-              patch({ selected: '', file: '', evidence_id: '', pinned: false, detail_tab: 'details' });
-              setShowDetail(false);
-            }}
-          >
-            收起
-          </button>
-        )}
+        <button className="icon" aria-label="收起详情" onClick={() => setShowDetail(false)}>收起</button>
       </div>
 
       <nav className="detail-tabs" aria-label={walkthroughInspector ? '走读详情' : undefined}>
@@ -326,6 +316,8 @@ export function DetailPane({
                 pathId={reading.reading_path}
                 onFile={readingFile}
                 onStep={readingStep}
+                onOpenFunctionCalls={onOpenFunctionCalls}
+                onOpenFunctionSequence={onOpenFunctionSequence}
                 onEdge={id => select(edgeSelection(id))}
                 onEvidence={evidence}
                 askHere={askHere}
@@ -333,13 +325,13 @@ export function DetailPane({
             ) : featureReading && !activeObject ? (
               <p>当前功能尚未有分析说明，可以直接提问。</p>
             ) : reading.view === 'files' && sourceSnapshot ? (
-              <FileSummary data={data} projectId={projectId} snapshot={sourceSnapshot} path={selectedFile} showSource={reading.files_open}
-                disabled={project?.fictional || sourceSnapshot.source_snapshot_id !== (result?.binding.source_snapshot_id || project?.snapshot_id)}
+              <FileSummary data={data} projectId={projectId} snapshot={sourceSnapshot} path={selectedFile} focusLine={focusLine} chooseFile={chooseFile}
+                disabled={project?.fictional || sourceSnapshot.source_snapshot_id !== (persistedResult?.binding.source_snapshot_id || project?.snapshot_id)}
                 ask={question => { summaryRequest.current?.(question); askHere(); }} />
             ) : reading.view === 'functions' && result && functionStep ? (
-              <FunctionStepDetail result={result} selection={functionStep} select={select} evidence={evidence} />
+              <FunctionStepDetail result={result} selection={functionStep} select={select} evidence={evidence} onOpenBusinessStep={onOpenBusinessStep} />
             ) : reading.view === 'functions' && result && selectedNode?.kind === 'function' ? (
-              <FunctionDetail result={result} node={selectedNode} select={selectFunctionRelation} evidence={evidence} />
+              <FunctionDetail result={result} node={selectedNode} select={selectFunctionRelation} evidence={evidence} onOpenBusinessStep={onOpenBusinessStep} />
             ) : businessReading && result ? (
               <StepDetail result={result} selected={reading.selected} select={select} />
             ) : systemReading && result ? (
@@ -430,7 +422,7 @@ export function DetailPane({
                             items.map(io => (
                               <div className="io-row" key={io.io_id}>
                                 <strong>{io.name}</strong>
-                                <p>{io.description}</p>
+                                {io.description && io.description !== io.name && <p>{io.description}</p>}
                                 <details className="technical-detail">
                                   <summary>技术细节</summary>
                                   <code>{io.data_type ?? '类型未知'}</code>
@@ -494,7 +486,7 @@ export function DetailPane({
                 </details>}
                 {sceneAnnotations.map(a => {
                   const original = sceneExplanations.find(e => e.result_id === a.result_id)?.result;
-                  const match = annotationTarget(a, original, result);
+                  const match = annotationTarget(a, original, persistedResult);
                   return (
                     <article className="clue" key={a.annotation_id}>
                       <span className="tag">用户线索</span>
@@ -502,7 +494,7 @@ export function DetailPane({
                       <small>
                         {match} · {short(a.source_snapshot_id)}
                       </small>
-                      {original && a.result_id !== result?.result_id && (
+                      {original && a.result_id !== explanationResultId && (
                         <button onClick={() => locateAnnotation(a, original)}>
                           查看原批注
                         </button>
@@ -525,16 +517,18 @@ export function DetailPane({
               data={data}
               projectId={projectId}
               scenarioId={scenarioId}
-              resultId={result?.result_id || null}
+              resultId={explanationResultId}
               target={questionLocation.target}
               targetLabel={questionLocation.label}
               featureId={currentFeature?.feature_id || projectId}
               featureLabel={reading.entrance === 'overview' ? '当前工程整体' : `${currentFeature?.name || scenario?.title || '当前功能'} · 整体`}
-              snapshotId={result?.binding.source_snapshot_id || project.snapshot_id}
-              disabled={project.fictional}
+              snapshotId={persistedResult?.binding.source_snapshot_id || project.snapshot_id}
+              disabled={project.fictional || (reading.view === 'files' && sourceSnapshot?.source_snapshot_id !== (persistedResult?.binding.source_snapshot_id || project.snapshot_id))}
+              disabledReason={project.fictional ? '当前是演示工程，不能派发真实任务。' : '当前正在浏览与本说明不同的源码快照，请切回当前分析快照后再提问。'}
               reload={reload}
               settings={showMcp}
               desktopSettings={showDesktop}
+              desktopReady={desktopReady}
             />
           </div>
         )}
@@ -557,7 +551,7 @@ export function DetailPane({
             <p className="warning">结构、引用和哈希校验不等于语义已核实。</p>
             <dl>
               <dt>说明</dt>
-              <dd>{result?.result_id || '暂无'}</dd>
+              <dd>{explanationResultId ?? (editor?.doc ? `架构文档 v${editor.doc.version}（尚无 AI 分析）` : '暂无')}</dd>
               <dt>来源版本</dt>
               <dd>{selectedEvidence?.source_snapshot_id || result?.binding.source_snapshot_id || project?.snapshot_id}</dd>
               <dt>问题修订</dt>
@@ -614,7 +608,7 @@ export function DetailPane({
             <details className="run-start-options" open={(!activityRun && !waitingMcp) || undefined}>
               <summary>{activityRun ? '再次分析' : '分析执行方式'}</summary>
               <button className="secondary full" onClick={showMcp}>
-                连接 Agent
+                设置与 AI 引擎
               </button>
               <p>{analysisMode.description}</p>
               <h2>分析：{analysisScope}</h2>
@@ -649,7 +643,7 @@ export function DetailPane({
                   <article className="run" key={run.binding.run_id}>
                     <div className="row between">
                       <strong>
-                        {run.origin === 'manual_import' ? '手动导入 · 非联调' : runEngineName(run)}
+                        {run.origin === 'manual_import' ? '已导入的分析结果' : runEngineName(run)}
                       </strong>
                       <span className="tag">{statuses[run.status] || run.status}</span>
                     </div>
@@ -663,7 +657,7 @@ export function DetailPane({
                     )}
                     {run.external_id && <p className="path">原生会话：{run.external_id}</p>}
                     {run.error && <AnalysisError error={run.error} />}
-                    {run.status === 'failed' && !run.overview_format && run.provider_id === 'codex' && !run.dsh_overview_format && !run.dsh_function_format && (
+                    {run.status === 'failed' && !run.overview_format && (run.provider_id === 'codex' || run.execution_mode === 'dsh') && !run.dsh_overview_format && !run.dsh_function_format && (
                       <button onClick={() => void action(() => window.arc.invoke('run_revalidate', { run_id: run.binding.run_id }))}>
                         重新校验已收原文（不调用 Agent）
                       </button>
@@ -716,10 +710,12 @@ export function DetailPane({
               .map(e => (
                 <button
                   key={e.result_id}
-                  className={`history-row ${e.result_id === result?.result_id ? 'selected' : ''}`}
+                  className={`history-row ${e.result_id === explanationResultId ? 'selected' : ''}`}
+                  disabled={editor?.editMode}
                   onClick={() =>
                     patch({
                       result_id: e.result_id,
+                      detail_tab: 'details',
                       ...(walkthroughInspector && { pinned: false }),
                       selected: '',
                       file: '',

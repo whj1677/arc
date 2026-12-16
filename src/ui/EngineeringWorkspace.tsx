@@ -76,8 +76,11 @@ function loadContext(projectId:string,mode:ContextLoad){
   }).finally(()=>{if(pendingContext.get(projectId)?.result===result)pendingContext.delete(projectId);});
   pendingContext.set(projectId,{mode,result});return result;
 }
+function useCachedContext(projectId:string){
+  return useSyncExternalStore(subscribeContext,()=>contextCache.get(projectId)??null);
+}
 function useContext(projectId:string){
-  const context=useSyncExternalStore(subscribeContext,()=>contextCache.get(projectId)??null);
+  const context=useCachedContext(projectId);
   const [error,setError]=useState(''),[checking,setChecking]=useState(false);
   const reload=useCallback(async(refresh=false)=>{
     if(refresh)setChecking(true);
@@ -184,6 +187,7 @@ const recommendedKnowledgeSlots: {
 
 function ContextFacts({context,reload,onMore,onRefreshSource,checking,createTrigger}:{context:EngineeringContext;reload:()=>Promise<unknown>;onMore?:()=>Promise<void>;onRefreshSource?:()=>void;checking?:boolean;createTrigger?:number}){
   const [selected,setSelected]=useState<ContextEntry|null>(null),[editing,setEditing]=useState(false),[preview,setPreview]=useState(false);
+  const [pendingEntry,setPendingEntry]=useState<ContextEntry|'new'|null>(null);
   const [category,setCategory]=useState<ContextEntry['category']>('rule'),[title,setTitle]=useState(''),[body,setBody]=useState('');
   const [error,setError]=useState(''),[busy,setBusy]=useState(false),[readingFull,setReadingFull]=useState(false),[notice,setNotice]=useState(''),[versions,setVersions]=useState<ContextEntry[]>([]);
   const [loadingHistory,setLoadingHistory]=useState(false);
@@ -194,6 +198,7 @@ function ContextFacts({context,reload,onMore,onRefreshSource,checking,createTrig
   useEffect(()=>()=>{request.current++;},[]);
   useEffect(()=>{
     if(!createTrigger)return;
+    if(editing){setPendingEntry('new');return;}
     startCreate('rule','','');
   },[createTrigger]);
   useEffect(()=>{
@@ -240,10 +245,21 @@ function ContextFacts({context,reload,onMore,onRefreshSource,checking,createTrig
   }
   function clearSelection(){request.current++;setReadingFull(false);setLoadingHistory(false);setSelected(null);setVersions([]);}
   async function save(e:React.FormEvent){e.preventDefault();if(busy||!body.trim()||!title.trim())return;setBusy(true);setError('');try{
-    const saved=await api.invoke<ContextEntry>('engineering_save_entry',{project_id:context.project_id,entry_id:selected?.entry_id,expected_version:selected?.version??0,submission_key:crypto.randomUUID(),category,key:title,text:body});setSelected(saved);setEditing(false);setVersions([]);setNotice('已保存当前有效资料；原始来源与旧版本保留。正文编辑未修改源码，也未执行验证。');await reload();
+    const saved=await api.invoke<ContextEntry>('engineering_save_entry',{project_id:context.project_id,entry_id:selected?.entry_id,expected_version:selected?.version??0,submission_key:crypto.randomUUID(),category,key:title,text:body});setSelected(saved);setPendingEntry(null);setEditing(false);setVersions([]);setNotice('已保存当前有效资料，原始来源与旧版本保留。');await reload();
   }catch(e){setError((e as Error).message);}finally{setBusy(false);}}
   const selectedHeadline=selected?materialHeadline(selected,categoryNames[selected.category]):null;
   return <div className="eng-materials-shell">
+    {editing&&pendingEntry&&<div className="eng-notice-inline" role="alert">
+      <span>切换资料将丢弃尚未保存的正文。</span>
+      <div className="row">
+        <button disabled={busy} onClick={()=>setPendingEntry(null)}>继续编辑</button>
+        <button disabled={busy} onClick={()=>{
+          setPendingEntry(null);
+          if(pendingEntry==='new')startCreate('rule');
+          else void open(pendingEntry);
+        }}>丢弃并继续</button>
+      </div>
+    </div>}
     {error&&<p role="alert" className="warning eng-mat-banner">{error}</p>}
     {notice&&<div role="status" className="eng-notice-inline"><span>{notice}</span><button type="button" className="bw-inline-link" onClick={()=>setNotice('')}>关闭</button></div>}
     {missingSlots.length>0&&!editing&&(
@@ -282,7 +298,7 @@ function ContextFacts({context,reload,onMore,onRefreshSource,checking,createTrig
             return entries.length>0&&<section key={group}><h3>{group}</h3>{entries.map(({entry,label})=>{
               const info=materialHeadline(entry,label);
               const rawName=contextEntryTitle(entry,label);
-              return <button key={entry.entry_id} disabled={busy} aria-pressed={selected?.entry_id===entry.entry_id} onClick={()=>{if(editing&&!window.confirm('离开编辑将丢弃未保存的正文，是否继续？'))return;void open(entry);}}>
+              return <button key={entry.entry_id} disabled={busy} aria-pressed={selected?.entry_id===entry.entry_id} onClick={()=>editing?setPendingEntry(entry):void open(entry)}>
                 <span className="engineering-material-kind">{label}</span>
                 <strong title={rawName}>{info.title}</strong>
                 {info.sourceIndex&&<code className="eng-mat-source-index">{info.sourceIndex}</code>}
@@ -308,7 +324,7 @@ function ContextFacts({context,reload,onMore,onRefreshSource,checking,createTrig
             </div>
             <div className="row">
               {selected&&!editing&&<button disabled={busy||readingFull} onClick={()=>void open(selected,true)}>编辑全文</button>}
-              {editing&&<button disabled={busy} onClick={()=>{setEditing(false);if(!selected)clearSelection();}}>取消编辑</button>}
+              {editing&&<button disabled={busy} onClick={()=>{setPendingEntry(null);setEditing(false);if(!selected)clearSelection();}}>取消编辑</button>}
               {!editing&&<button disabled={busy} onClick={()=>{clearSelection();setEditing(false);}}>关闭</button>}
             </div>
           </div>
@@ -364,7 +380,7 @@ export function EngineeringOverviewSections({
   project, result, onMaterials, onWalk, onArchitecture, onFiles, onTask,
   businessPath, onBusinessStep, resumeLabel, onResume,
 }: EngineeringOverviewSectionsProps) {
-  const {context,error}=useContext(project.project_id);
+  const context=useCachedContext(project.project_id);
   const entries=context?.entries.filter(item=>item.status!=='superseded')??[];
   const entry=(category:ContextEntry['category'])=>entries.find(item=>item.category===category);
   const focus=componentReading(result);
@@ -373,7 +389,6 @@ export function EngineeringOverviewSections({
   const current=recent.find(task=>task.status==='running'||task.status==='pending'||task.status==='blocked');
   const capability=result?.feature_catalog?.groups.flatMap(group=>group.node_ids).map(id=>result.nodes.find(node=>node.node_id===id)?.label).filter(Boolean);
   return <section className="project-home overview-below-architecture" aria-label="工程阅读与资料">
-    {error&&<p role="alert" className="warning">{error}</p>}
     <div className="project-home-main">
       <section className="project-home-panel project-home-architecture">
         <div className="project-home-heading"><h2>从这里读起</h2></div>
@@ -407,26 +422,53 @@ export function EngineeringOverviewSections({
         {resumeLabel&&<button className="home-continue" onClick={onResume}><small>上次阅读</small><strong>{resumeLabel}</strong><span>继续阅读 →</span></button>}
         {review&&<button className="home-continue review" onClick={()=>onTask(review.task_id)}><small>待复核任务 · {stateNames[review.verification_status]}</small><strong>{review.goal}</strong><span>查看任务 →</span></button>}
         {current&&current!==review&&<button className="home-continue" onClick={()=>onTask(current.task_id)}><small>{stateNames[current.status]}</small><strong>{current.goal}</strong><span>查看任务 →</span></button>}
-        {recent.some(task=>task!==current&&task!==review)?<div className="home-task-list">{recent.filter(task=>task!==current&&task!==review).slice(0,3).map(task=><button key={task.task_id} onClick={()=>onTask(task.task_id)}><strong>{task.goal}</strong><small>{stateNames[task.status]} · {stateNames[task.verification_status]}</small></button>)}</div>:!current&&!review&&!resumeLabel&&<p className="muted">{context?'阅读组件或功能步骤后，可以从这里继续。':'正在读取开发记录…'}</p>}</aside>
+        {recent.some(task=>task!==current&&task!==review)?<div className="home-task-list">{recent.filter(task=>task!==current&&task!==review).slice(0,3).map(task=><button key={task.task_id} onClick={()=>onTask(task.task_id)}><strong>{task.goal}</strong><small>{stateNames[task.status]} · {stateNames[task.verification_status]}</small></button>)}</div>:!current&&!review&&!resumeLabel&&<p className="muted">阅读组件或功能步骤后，可以从这里继续。</p>}</aside>
     </div>
     {context?.workspace.status==='bound'&&<ProjectEnvironmentCard key={context.workspace.root_path} workspace={context.workspace}/>}
     <section className="project-home-section"><div className="project-home-heading"><h2>工程资料</h2><button onClick={onMaterials}>查看全部工程资料 →</button></div>
       <dl className="home-facts"><dt>核心能力</dt><dd>{capability?.slice(0,3).join('、')||'尚未形成功能目录'}</dd>
-      <dt>构建与验证</dt><dd>{contextSummary(entry('build'))||(context?'暂无构建资料':'正在读取资料…')}</dd>
+      <dt>构建与验证</dt><dd>{contextSummary(entry('build'))||(context?'暂无构建资料':'打开工程资料查看')}</dd>
       <dt>风险与缺口</dt><dd>{contextSummary(entry('issue'))||result?.gaps[0]?.question||'暂无已记录问题'}</dd>
       <dt>分析覆盖</dt><dd>{result?`${result.coverage.covered_scope.length} 项已覆盖 · ${result.coverage.unresolved_scope.length} 项未覆盖`:'待分析'}{result?.coverage.unresolved_scope[0]&&' · '+result.coverage.unresolved_scope[0]}</dd>
-      <dt>来源版本</dt><dd>{context?[context.workspace.status==='bound'?'工作区已绑定':'工作区待绑定',context.code_state.branch,context.code_state.head?.slice(0,8)].filter(Boolean).join(' · '):'正在读取代码状态…'}</dd></dl>
+      <dt>来源版本</dt><dd>{context?[context.workspace.status==='bound'?'工作区已绑定':'工作区待绑定',context.code_state.branch,context.code_state.head?.slice(0,8)].filter(Boolean).join(' · '):'冻结快照'}</dd></dl>
     </section>
   </section>;
 }
 
-export function EngineeringManagement({project,onRestored}:{project:Project;onRestored:(id:string)=>void}){
+export function EngineeringManagement({project,legacyTask}:{project:Project;legacyTask:boolean}){
+  const {context,error:contextError}=useContext(project.project_id);
+  const legacy=legacyTask||context?.entries.some(entry=>entry.key.startsWith('aec:'));
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[rebindPath,setRebindPath]=useState('');
   const [pendingWrites,setPendingWrites]=useState<{task_id:string;error?:string}[]>([]);
   async function readPending(){setPendingWrites(await api.invoke('engineering_pending'));}
   useEffect(()=>{void readPending().catch(e=>setError(e.message));},[project.project_id]);
-  async function action(fn:()=>Promise<unknown>,message=''){setBusy(true);setError('');try{await fn();if(message)setNotice(message);}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
-  return <section aria-label="工程连接与恢复">{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<details><summary>接入与恢复</summary><div className="engineering-management"><p>连接会为 Codex 普通新会话配置共享上下文与自动回填规则。实际执行能力与状态见任务记录。</p><button disabled={busy||project.fictional} onClick={()=>void action(()=>api.invoke('engineering_connect',{project_id:project.project_id}),'Agent 接入已保存；请在该工作区开启新会话')}>接入工程上下文 / 迁移旧规则</button><button disabled={busy} onClick={()=>void action(async()=>{const value=await api.invoke('engineering_export',{project_id:project.project_id});if(value)setNotice('已导出工程记录和引用证据');})}>导出工程记录</button><button disabled={busy} onClick={()=>void action(async()=>{const restored=await api.invoke('engineering_restore');if(restored?.project_id)onRestored(restored.project_id);})}>恢复工程记录</button><button disabled={busy} onClick={()=>void action(async()=>{const results=await api.invoke<any[]>('engineering_sync');await readPending();setNotice(results.some(item=>item.saved!=='saved')?'部分记录仍待同步，请查看原因':'待同步记录已检查');})}>检查 / 重试待同步记录</button>{pendingWrites.map((item,i)=><p key={i} className="warning">待同步 · {item.task_id}{item.error&&`：${item.error}`}</p>)}<label>重新绑定的工程目录<input aria-label="重新绑定工程目录" value={rebindPath} onChange={e=>setRebindPath(e.target.value)}/></label><button disabled={busy||!rebindPath.trim()} onClick={()=>void action(()=>api.invoke('engineering_rebind',{project_id:project.project_id,root_path:rebindPath}),'工作区已绑定，历史来源保持不变')}>绑定工作区</button><p className="muted">在 ARC 提交需求后，先进行只读分析，再审阅需求包与批准执行范围。</p></div></details></section>;
+  async function action(fn:()=>Promise<unknown>,message=''){
+    setBusy(true);setError('');setNotice('');
+    try{await fn();if(message)setNotice(message);}
+    catch(e){setError((e as Error).message);}
+    finally{setBusy(false);}
+  }
+  return <section aria-label="工程连接与恢复">
+    {(error||contextError)&&<p role="alert" className="warning">{error||contextError}</p>}
+    {notice&&<p role="status">{notice}</p>}
+    <details>
+      <summary>接入与恢复</summary>
+      <div className="engineering-management">
+        <p>为当前工作区的新 Codex 会话配置共享上下文与自动回填规则。</p>
+        <button disabled={busy||project.fictional} onClick={()=>void action(()=>api.invoke('engineering_connect',{project_id:project.project_id}),'已配置共享上下文，请在该工作区开启新会话')}>
+          {legacy?'接入工程上下文 / 迁移旧规则':'配置 Codex 共享上下文'}
+        </button>
+        <button disabled={busy} onClick={()=>void action(async()=>{
+          const results=await api.invoke<{saved:string}[]>('engineering_sync');
+          await readPending();
+          setNotice(results.some(item=>item.saved!=='saved')?'部分记录仍待同步，请查看原因':'待同步记录已检查');
+        })}>检查 / 重试待同步记录</button>
+        {pendingWrites.map((item,i)=><p key={i} className="warning">待同步 · {item.task_id}{item.error&&`：${item.error}`}</p>)}
+        <label>重新绑定的工程目录<input aria-label="重新绑定工程目录" value={rebindPath} onChange={e=>setRebindPath(e.target.value)}/></label>
+        <button disabled={busy||project.fictional||!rebindPath.trim()} onClick={()=>void action(()=>api.invoke('engineering_rebind',{project_id:project.project_id,root_path:rebindPath.trim()}),'工作区已绑定，历史来源保持不变')}>绑定工作区</button>
+      </div>
+    </details>
+  </section>;
 }
 
 const taskLists=new Map<string,EngineeringTask[]>();
@@ -487,7 +529,7 @@ type InspectDrawerState =
   | { kind: 'changes'; activePath?: string }
   | { kind: 'log'; title: string; subtitle?: string; text: string; loading?: boolean };
 
-export function EngineeringWorkspace({project,snapshotFiles,page,requestedTask,onTaskOpened,onSettings,defaultEngine,codexModel,onEngineChange,enginePending,focusGoal,onGoalFocused,readingDraft,onClearReadingDraft,featureOptions,back,onArchitecture,onArchitectureOverlay,onRestored,onReading}:{project:Project;snapshotFiles?:SourceFile[];page:'materials'|'records';requestedTask:string;onTaskOpened:()=>void;onSettings:()=>void;defaultEngine:AnalysisMode;codexModel:CodexModelSelection;onEngineChange:(mode:AnalysisMode)=>void;enginePending:boolean;focusGoal:boolean;onGoalFocused:()=>void;readingDraft?:RequirementReadingDraft|null;onClearReadingDraft?:()=>void;featureOptions?:FeatureContextOption[];back:()=>void;onArchitecture:(resultId?:string)=>void;onArchitectureOverlay?:(overlay:TaskArchitectureOverlay)=>void;onRestored:(projectId:string)=>void;onReading:(task:EngineeringTask)=>void}){
+export function EngineeringWorkspace({project,snapshotFiles,page,requestedTask,onTaskOpened,onSettings,defaultEngine,codexModel,onEngineChange,enginePending,focusGoal,onGoalFocused,readingDraft,onClearReadingDraft,featureOptions,back,onArchitecture,onArchitectureOverlay,onReading}:{project:Project;snapshotFiles?:SourceFile[];page:'materials'|'records';requestedTask:string;onTaskOpened:()=>void;onSettings:()=>void;defaultEngine:AnalysisMode;codexModel:CodexModelSelection;onEngineChange:(mode:AnalysisMode)=>void;enginePending:boolean;focusGoal:boolean;onGoalFocused:()=>void;readingDraft?:RequirementReadingDraft|null;onClearReadingDraft?:()=>void;featureOptions?:FeatureContextOption[];back:()=>void;onArchitecture:(resultId?:string)=>void;onArchitectureOverlay?:(overlay:TaskArchitectureOverlay)=>void;onReading:(task:EngineeringTask)=>void}){
   const {context,error:contextError,reload:reloadContext,more,checking}=useContext(project.project_id);
   const {environment}=useProjectEnvironment(context?.workspace);
   const [tasks,setTasks]=useState<EngineeringTask[]>(()=>taskLists.get(project.project_id)??[]),[selectedId,setSelectedId]=useState(()=>requestedTask||selectedTasks.get(project.project_id)||''),[query,setQuery]=useState(''),[filter,setFilter]=useState('');
@@ -699,7 +741,7 @@ export function EngineeringWorkspace({project,snapshotFiles,page,requestedTask,o
 
     {(error||contextError)&&<p className="warning engineering-message" role="alert">{error||contextError}</p>}
     {notice&&<div className="engineering-notice-bar" role="status"><span>{notice}</span><button type="button" className="bw-inline-link" aria-label="关闭提示" onClick={()=>setNotice('')}>✕</button></div>}
-    {context?.workspace.status==='unbound'&&<p className="warning engineering-message">历史记录已恢复，但源码工作区尚未绑定。请到「连接 Agent → 工程管理与本地数据 → 接入与恢复」选择实际目录；恢复记录不等于恢复工程代码。</p>}
+    {context?.workspace.status==='unbound'&&<p className="warning engineering-message">历史记录已恢复，源码工作区尚未绑定。请在工程菜单中选择「重新绑定工程目录…」。</p>}
     {(mode==='materials'||showContext)&&!context&&!contextError&&<section className="engineering-context-panel engineering-materials-home"><div className="arc-skeleton-box" role="status"><span className="arc-skeleton-line wide" aria-hidden="true"/><span className="arc-skeleton-line medium" aria-hidden="true"/><span className="arc-skeleton-line short" aria-hidden="true"/><small>正在读取工程资料与当前工作区；大工程可能需要一些时间。</small></div></section>}
     {(mode==='materials'||showContext)&&context&&<section className={`engineering-context-panel ${mode==='materials'?'engineering-materials-home':''}`}><ContextFacts context={context} reload={reloadContext} onMore={more} onRefreshSource={()=>void reloadContext(true)} checking={checking} createTrigger={materialCreateTick}/></section>}
 
@@ -737,15 +779,15 @@ export function EngineeringWorkspace({project,snapshotFiles,page,requestedTask,o
         defaultEngine={defaultEngine} codexModel={codexModel} onEngineChange={onEngineChange} enginePending={enginePending}
         onSettings={onSettings} goal={goal} onGoalChange={setGoal} goalInput={goalInput} busy={busy} disabled={cannotStart}
         onSubmit={start} onCancel={tasks.length?()=>selectTask((current??visible[0]??tasks[0]).task_id):undefined}/>:<>
-        {waitingMcp&&!historical&&<p className="engineering-message" role="status">等待外部 Agent 领取。在已接入 ARC MCP 的对话中领取任务 <code>{task.task_id}</code>。 <button onClick={onSettings}>连接 Agent</button></p>}
+        {waitingMcp&&!historical&&<p className="engineering-message" role="status">等待外部 Agent 领取。在已接入 ARC MCP 的对话中领取任务 <code>{task.task_id}</code>。 <button onClick={onSettings}>设置与 AI 引擎</button></p>}
         {section!=='tasks'?<EngineeringSections taskId={selectedId} projectId={project.project_id} section={section} onSection={selectSection} tasks={tasks} onTask={id=>selectTask(id,true)} onArchitecture={onArchitecture} onDevelop={newRequirement}/>:<>
         {continuation&&!historical&&stage!=='approval'&&<form className="development-form continuation-card" onSubmit={e=>{e.preventDefault();void start();}}>
           <div className="row between"><h3>继续当前任务</h3><small>{analysisModes[requestEngine].name} · 只读分析</small></div>
           {inProgress&&<p className="muted">当前执行仍使用已读取的要求。执行结束后可提交此处草稿。</p>}
           <label htmlFor="development-goal">补充要求或修复目标</label>
           <textarea ref={goalInput} id="development-goal" aria-label="开发任务" value={goal} onChange={e=>setGoal(e.target.value)} required
-            placeholder="结合下方记录，写下这次要解决的问题和验收条件。" onKeyDown={e=>{if(e.ctrlKey&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit();}}}/>
-          <div className="row"><button className="primary" disabled={cannotStart}>分析需求</button>
+            placeholder="结合下方记录，写下这次要解决的问题和验收条件。" onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();if(!cannotStart)e.currentTarget.form?.requestSubmit();}}}/>
+          <div className="row"><button className="primary" aria-keyshortcuts="Control+Enter Meta+Enter" disabled={cannotStart}>分析需求</button>
             <button type="button" disabled={busy} onClick={()=>newRequirement(goal)}>改为新任务</button>
             <button type="button" disabled={busy} onClick={()=>setContinuation(false)}>取消</button></div>
         </form>}
@@ -816,7 +858,7 @@ export function EngineeringWorkspace({project,snapshotFiles,page,requestedTask,o
               const src = await api.invoke<{ text: string }>('source', { source_snapshot_id: snapId, path: req.path });
               return { path: req.path, before: src.text, after: src.text, truncated: false };
             }}
-            openInEditor={(file,line)=>api.invoke('workspace_open_file',{project_id:project.project_id,path:file,line:line??1,editor:'vscode'})}
+            openInEditor={(file,line)=>api.invoke('workspace_open_file',{project_id:project.project_id,path:file,line:line??1,editor:'default'})}
             onOpenArchitectureOverlay={
               onArchitectureOverlay && hud!.impact.architecture_nodes.length > 0
                 ? resultId => onArchitectureOverlay({

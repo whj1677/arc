@@ -37,7 +37,8 @@ function cardKind(graph:ReturnType<typeof catalogGraphState>,affected:boolean):C
   return graph.ready?'ready':'pending';
 }
 
-export function FeatureCatalog({explanation,data,projectId,busy,open,discover,mode,fillPending,cancelQueued,addFeatureFromScope}:{explanation?:Explanation;data:WorkspaceData;projectId:string;busy:boolean;open:(id:string)=>void;discover:()=>void;mode:AnalysisMode;fillPending?:(nodeIds:string[])=>void;cancelQueued?:(runIds:string[])=>void;addFeatureFromScope?:(item:string)=>void}){
+export function FeatureCatalog({explanation,data,projectId,busy=false,canRead=!busy,canInvokeAi=true,open,discover,mode,fillPending,cancelQueued,addFeatureFromScope}:{explanation?:Explanation;data:WorkspaceData;projectId:string;busy?:boolean;canRead?:boolean;canInvokeAi?:boolean;open:(id:string)=>void;discover:()=>void;mode:AnalysisMode;fillPending?:(nodeIds:string[])=>void;cancelQueued?:(runIds:string[])=>void;addFeatureFromScope?:(item:string)=>void}){
+  const aiDisabled=!canRead||!canInvokeAi;
   const result=explanation?.result,catalog=result?.feature_catalog;
   const unresolved=(result?.coverage.unresolved_scope||[]).map(item=>item.trim()).filter(Boolean);
   const project=data.projects.find(item=>item.project_id===projectId);
@@ -98,7 +99,7 @@ export function FeatureCatalog({explanation,data,projectId,busy,open,discover,mo
   }
   const visibleCount=groups.reduce((n,g)=>n+g.visibleIds.length,0);
   return <section className="feature-catalog" aria-label="已发现的功能目录">
-    {!catalog&&<header className="feature-catalog-heading"><div><h2>系统有哪些功能</h2><p>从功能入口查看首轮步骤与源码，或展开函数调用链和时间图。</p></div><button disabled={busy} onClick={discover}>{mode==='mcp'?'准备功能发现任务':'在 ARC 内发现功能'}</button></header>}
+    {!catalog&&<header className="feature-catalog-heading"><div><h2>系统有哪些功能</h2><p>从功能入口查看首轮步骤与源码，或展开函数调用链和时间图。</p></div><button disabled={aiDisabled} onClick={discover}>{mode==='mcp'?'准备功能发现任务':'在 ARC 内发现功能'}</button></header>}
     {catalog?<><div className="catalog-toolbar">
       <div className="catalog-search">
         <svg className="arc-ui-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
@@ -113,10 +114,10 @@ export function FeatureCatalog({explanation,data,projectId,busy,open,discover,mo
           </button>)}
       </div>
       <div className="catalog-toolbar-end">
-        {queuedRunIds.length>0&&cancelQueued&&<button className="quiet" disabled={busy} onClick={()=>cancelQueued(queuedRunIds)}>清空排队（{queuedRunIds.length}）</button>}
+        {queuedRunIds.length>0&&cancelQueued&&<button className="quiet" disabled={aiDisabled} onClick={()=>cancelQueued(queuedRunIds)}>清空排队（{queuedRunIds.length}）</button>}
         {generate&&!selecting&&pendingIds.length>0&&<>
-          <button className="quiet" onClick={()=>setSelectMode(true)}>批量选择</button>
-          {pendingIds.length<=8&&<button className="primary" disabled={busy} onClick={()=>generate(pendingIds)}>
+          <button className="quiet" disabled={aiDisabled} onClick={()=>setSelectMode(true)}>批量选择</button>
+          {pendingIds.length<=8&&<button className="primary" disabled={aiDisabled} onClick={()=>generate(pendingIds)}>
             {explanation?.source_status==='current' ? `补齐未就绪双图（${pendingIds.length}）` : `按原快照补齐双图（${pendingIds.length}）`}
           </button>}
         </>}
@@ -146,7 +147,7 @@ export function FeatureCatalog({explanation,data,projectId,busy,open,discover,mo
         <button className="quiet" disabled={!visiblePendingIds.length} onClick={()=>updateSelection(visiblePendingIds,true)}>全选当前（{visiblePendingIds.length}）</button>
         <button className="quiet" disabled={!selectedPendingIds.length} onClick={()=>setSelectedIds(new Set())}>清空选择</button>
         <button className="quiet" onClick={exitSelection}>退出批量选择</button>
-        <button className="primary" disabled={busy||!selectedPendingIds.length} onClick={()=>{generate(selectedPendingIds);exitSelection();}}>生成已选双图（{selectedPendingIds.length}）</button>
+        <button className="primary" disabled={aiDisabled||!selectedPendingIds.length} onClick={()=>{generate(selectedPendingIds);exitSelection();}}>生成已选双图（{selectedPendingIds.length}）</button>
       </div>
     </div>}
     <div className={`capability-groups${selecting?' is-selecting':''}`}>{groups.map((group,i)=>{
@@ -157,7 +158,7 @@ export function FeatureCatalog({explanation,data,projectId,busy,open,discover,mo
         <h3><span>{group.label}</span><small>{groupReadyCount}/{group.node_ids.length}</small>
           {groupPendingIds.length>0&&generate&&(selecting
             ? <button className="quiet" onClick={()=>updateSelection(groupPendingIds,!groupSelected)}>{groupSelected?'取消本组':'全选本组'}</button>
-            : <button className="quiet" disabled={busy} title="为本组未就绪的功能生成函数调用链与时间图" onClick={()=>generate(groupPendingIds)}>生成本组（{groupPendingIds.length}）</button>)}
+            : <button className="quiet" disabled={aiDisabled} title="为本组未就绪的功能生成函数调用链与时间图" onClick={()=>generate(groupPendingIds)}>生成本组（{groupPendingIds.length}）</button>)}
         </h3>
         {group.visibleIds.map(id=>{
           const node=nodes.get(id);if(!node)return null;
@@ -166,7 +167,7 @@ export function FeatureCatalog({explanation,data,projectId,busy,open,discover,mo
           const selectable=selecting&&pendingSet.has(id),checked=selectable&&selectedIds.has(id);
           const selectionClass=checked?' is-selected':selecting&&!selectable?' is-unselectable':'';
           return <button className={`capability-card${selectionClass}`} data-capability-id={id} data-kind={kind} key={id}
-            disabled={selecting?!selectable:busy||graph.archived} aria-pressed={selectable?checked:undefined}
+            disabled={selecting?!selectable:!canRead||graph.archived} aria-pressed={selectable?checked:undefined}
             onClick={()=>selecting?updateSelection([id],!checked):open(id)}>
             <span className="capability-dot" role="img" aria-label={kindNames[kind]} title={kindNames[kind]}/>
             <strong>{node.label}</strong>
@@ -177,7 +178,7 @@ export function FeatureCatalog({explanation,data,projectId,busy,open,discover,mo
         })}
       </section>;
     })}</div>
-    {unresolved.length>0&&<CatalogUnresolved items={unresolved} addFeatureFromScope={busy?undefined:addFeatureFromScope}/>}</>:<div className="discovery-empty"><h3>尚未生成工程功能目录</h3><p>分析工程后，这里展示已查明的功能入口、主要处理步骤、结果与源码依据，未查明的部分会标出。</p><p className="muted">{data.features.some(f=>f.project_id===projectId)?'原有手动功能和分析仍可从左侧导航打开，不代表工程的全部功能。':'尚未分析目录，不按文件名猜测业务功能。'}</p></div>}
+    {unresolved.length>0&&<CatalogUnresolved items={unresolved} addFeatureFromScope={aiDisabled?undefined:addFeatureFromScope}/>}</>:<div className="discovery-empty"><h3>尚未生成工程功能目录</h3><p>分析工程后，这里展示已查明的功能入口、主要处理步骤、结果与源码依据，未查明的部分会标出。</p><p className="muted">{data.features.some(f=>f.project_id===projectId)?'原有手动功能和分析仍可从左侧导航打开，不代表工程的全部功能。':'尚未分析目录，不按文件名猜测业务功能。'}</p></div>}
   </section>;
 }
 

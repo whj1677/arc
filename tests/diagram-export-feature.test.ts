@@ -43,6 +43,22 @@ const explanation: Explanation = {
 const params = { explanation, projectName: '测试工程', featureName: '配置同步', scenarioTitle: '提交' };
 const plain = (svg: string) => svg.replace(/<[^>]*>/g, '');
 
+test('demo exports separate request and storage paths in all four walkthrough views', () => {
+  const demo = { ...explanation, result_id: base.result_id, result: base };
+  for (const [diagramView, paths, counts] of [
+    ['business_flow', ['path-config-request', 'path-storage-consume'], [[4, 3], [2, 1]]],
+    ['collaboration', ['path-config-request', 'path-storage-consume'], [[3, 2], [2, 1]]],
+    ['call_map', ['fw-config-ack', 'fw-storage-step'], [[3, 2], [3, 2]]],
+    ['call_chain', ['fw-config-ack', 'fw-storage-step'], [[3, 6], [3, 4]]],
+  ] as const) {
+    assert.deepEqual(featurePaths(demo, diagramView).map(p => p.id), paths);
+    paths.forEach((pathId, i) => {
+      const drawing = renderFeatureDataflowSvg({ ...params, explanation: demo, diagramView, pathId });
+      assert.deepEqual([drawing.nodeCount, drawing.edgeCount], counts[i]);
+    });
+  }
+});
+
 test('every available saved feature view produces deterministic standalone XML and the same version metadata', () => {
   const views = availableFeatureViews(explanation);
   assert.deepEqual(views, Object.keys(featureViewNames));

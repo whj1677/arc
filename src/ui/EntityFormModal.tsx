@@ -3,6 +3,10 @@ import type { Feature } from '../shared';
 
 const api = window.arc;
 
+export function projectPath(input: string) {
+  return input.trim().replace(/^"(.*)"$/, '$1').trim();
+}
+
 export interface EntityFormModalProps {
   modal: string;
   error: string;
@@ -46,7 +50,7 @@ export function EntityFormModal({
 
   return (
     <form
-      onSubmit={onSubmit}
+      onSubmit={event => onSubmit(event, modal !== 'open')}
       onCompositionStart={() => {
         composing.current = true;
       }}
@@ -95,13 +99,8 @@ export function EntityFormModal({
             </div>
           )}
           <div className="open-project-intro">
-            <p>选一个源码文件夹，先看系统架构和功能目录，再点选功能或文件继续提问。</p>
-            <ol>
-              <li>冻结只读源码</li>
-              <li>在 ARC 内分析全貌</li>
-              <li>原位阅读与追问</li>
-            </ol>
-            <p className="muted">首次分析使用默认引擎。已有分析记录的工程会恢复阅读。</p>
+            <p>选择源码文件夹，即可离线浏览项目地图和只读源码快照。</p>
+            <p className="muted">选择「打开并分析」会使用默认 AI 引擎。已有记录的工程会恢复阅读位置。</p>
           </div>
         </>
       )}
@@ -159,11 +158,12 @@ export function EntityFormModal({
           取消
         </button>
         {modal === 'open' && (
-          <button type="button" disabled={pending} onClick={e => void onSubmit(e, false)}>
+          <button type="submit" className="primary" disabled={pending || !projectPath(formName)}>
             仅打开
           </button>
         )}
-        <button className="primary" type="submit" value="analyze" disabled={pending}>
+        <button className={modal === 'open' ? undefined : 'primary'} type={modal === 'open' ? 'button' : 'submit'}
+          onClick={modal === 'open' ? e => void onSubmit(e, true) : undefined} disabled={pending || (modal === 'open' && !projectPath(formName))}>
           {pending ? '处理中…' : modal === 'open' ? '打开并分析' : '保存'}
         </button>
       </div>

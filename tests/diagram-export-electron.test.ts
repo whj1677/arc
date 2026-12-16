@@ -241,7 +241,7 @@ test('Electron exports frozen whole, subgraph and reading diagrams to standalone
       await form.getByLabel('名称').fill(name);
       await form.getByRole('button', { name: '添加模块' }).click();
       await closeInspector();
-      await button('导出').click();
+      await button('导出图表').click();
     };
     const goArchitecture = async () => {
       await page.getByLabel('当前工程').locator('option:checked').filter({ hasText: '温度控制器' }).waitFor({ state: 'attached' });
@@ -254,7 +254,7 @@ test('Electron exports frozen whole, subgraph and reading diagrams to standalone
     await modalButton(/导出已保存版本.*v2/).waitFor();
     await modalButton('取消').click();
     assert.deepEqual(await fs.readdir(output), []);
-    await button('导出').click();
+    await button('导出图表').click();
     await modalButton(/导出已保存版本.*v2/).click();
     await field('文件格式').selectOption('svg');
     const whole = await inspectSvg(viewer, await write('完整.svg'));
@@ -266,7 +266,7 @@ test('Electron exports frozen whole, subgraph and reading diagrams to standalone
     for (const text of [proposedName, '未保存模块', '隐藏草案']) assert.ok(!whole.text.includes(text), text);
     await button('取消').click(); // discard the editor draft
 
-    await button('导出').click();
+    await button('导出图表').click();
     await field('保存版本').getByRole('option', { name: /最近已确认版本.*v1/ }).waitFor({ state: 'attached' });
     await field('保存版本').selectOption('1');
     const confirmed = await inspectSvg(viewer, await write('已确认.svg'));
@@ -274,7 +274,7 @@ test('Electron exports frozen whole, subgraph and reading diagrams to standalone
     assert.doesNotMatch(confirmed.text, /二版采样/);
     assert.match(confirmed.text, /v1/);
 
-    await button('导出').click();
+    await button('导出图表').click();
     await field('文件格式').selectOption('png');
     await field('分辨率').selectOption('standard');
     const wholePng = await write('完整.png', () => anotherWriter(data, 2, '三版采样'));
@@ -286,7 +286,7 @@ test('Electron exports frozen whole, subgraph and reading diagrams to standalone
     await page.locator('[data-component-id="sensor"] button').click();
     await closeInspector();
     const openSubgraph = async () => {
-      await button('导出').click();
+      await button('导出图表').click();
       await field('保存版本').selectOption('3');
       await field('导出范围').selectOption('subgraph');
       assert.equal(await field('根模块').inputValue(), 'sensor');
@@ -316,7 +316,7 @@ test('Electron exports frozen whole, subgraph and reading diagrams to standalone
       await field('图表视图').selectOption('business_flow');
       assert.equal(await field('图表视图').locator('option[value="call_chain"]').count(), 0);
       await field('路径').selectOption('path1');
-      for (const text of ['walk-frozen-1', snapshot, 'current']) assert.ok((await modal.innerText()).includes(text), text);
+      for (const text of ['walk-frozen-1', snapshot, '当前快照可核对']) assert.ok((await modal.innerText()).includes(text), text);
     };
     await openReading();
     const reading = await inspectSvg(viewer, await write('采集走读.svg'));

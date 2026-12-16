@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
-import { CURRENT_AUTO_LAYOUT_VERSION, validateArchitectureDocument, type ArchitectureDocument, type ArchitectureVersionSummary, type CodeBaseline } from '../architecture-workspace';
+import { CURRENT_AUTO_LAYOUT_VERSION, seedArchitectureFromExplanation, validateArchitectureDocument, type ArchitectureDocument, type ArchitectureVersionSummary, type CodeBaseline } from '../architecture-workspace';
 import { computeAutoLayoutPositions } from './architecture-map';
-import type { ArcApi } from '../shared';
+import type { ArcApi, Explanation, Snapshot } from '../shared';
 
 export type ArchitectureInvoke = ArcApi['invoke'];
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
@@ -207,6 +207,18 @@ export class ArchitectureEditorStore {
     const document = withCheckMetadata(draftDoc, savedDoc);
     return this.persist('architecture_save', { document: savePayload(document), expected_version: savedDoc.version });
   };
+  adoptAnalysis = async (explanation: Explanation, snapshot: Snapshot) => {
+    const { savedDoc, editMode, maintenanceBusy, updateBusy } = this.state;
+    if (!savedDoc || editMode || maintenanceBusy || updateBusy !== 'idle') return;
+    const next = seedArchitectureFromExplanation({
+      projectId: this.projectId, branchKey: savedDoc.branch_key, explanation, snapshot,
+    });
+    const saved = await this.persist('architecture_save', {
+      document: savePayload(next), expected_version: savedDoc.version,
+    });
+    if (saved.error) throw Error(saved.error);
+    await this.checkUpdates();
+  };
   restoreVersion = async (version: number) => {
     const branch = this.state.savedDoc?.branch_key;
     if (branch && this.state.saveState !== 'saving' && this.state.updateBusy === 'idle') {
@@ -229,7 +241,7 @@ export function useArchitectureDocument(projectId: string, refreshKey: string, i
     if (opened) void store.checkOnOpen();
   }, [store, opened, state.savedDoc, state.editMode, state.updateBusy, state.saveState]);
   const { enterEditMode, cancelEdit, updateDraft, saveDraft, restoreVersion, applyAutoLayout, load, checkUpdates, updateAffected, resolveReview } = store;
-  return { ...state, enterEditMode, cancelEdit, updateDraft, saveDraft, restoreVersion,
+  return { ...state, enterEditMode, cancelEdit, updateDraft, saveDraft, restoreVersion, adoptAnalysis: store.adoptAnalysis,
     applyAutoLayout, load, checkUpdates, updateAffected, resolveReview };
 }
 export type ArchitectureEditor = ReturnType<typeof useArchitectureDocument>;

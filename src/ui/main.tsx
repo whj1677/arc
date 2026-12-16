@@ -13,6 +13,7 @@ import { analysisModes, catalogGraphState, waitingForAgent, type AnalysisMode } 
 import { projectLabel } from './project-label';
 import { FeatureDevelopment, type FeatureDevelopmentDraft } from './FeatureDevelopment';
 import {
+  diagramSelection,
   featurePathPosition,
   featureReadingModel,
   featureReadingPosition,
@@ -34,6 +35,7 @@ import { WorkbenchNavigation, type WorkbenchView } from './WorkbenchNavigation';
 import { edgeSelection, readingQuestionTarget } from './reading-target';
 import { compactTitle, isLegacyOverview, modernReading } from './presentation';
 import { RunActivity } from './RunActivity';
+import { activeStatuses } from './activity';
 import { createReloadCoalescer } from './reload-coalescer';
 import { useRunEvents } from './useRunEvents';
 import {
@@ -49,7 +51,7 @@ import {
 } from './workbench-primitives';
 import { SettingsModal } from './SettingsModal';
 import { CodexModelSelect } from './CodexModelSelect';
-import { EntityFormModal } from './EntityFormModal';
+import { EntityFormModal, projectPath } from './EntityFormModal';
 import { ScenarioBreakdownForm } from './ScenarioBreakdownForm';
 import { CatalogSidebar } from './CatalogSidebar';
 import { DetailPane } from './DetailPane';
@@ -65,6 +67,7 @@ import './architecture.css';
 import './architecture-map.css';
 import './code-modules.css';
 import './workbench.css';
+import './workbench-controls.css';
 
 const api = window.arc;
 const overviewTabs = [
@@ -84,6 +87,21 @@ function applyReadingPosition(reading: ReadingState, position: Partial<ReadingSt
 
 function scrollArchitectureToTop() {
   document.querySelector('.canvas > .panel-scroll')?.scrollTo(0, 0);
+}
+
+class AppErrorBoundary extends React.Component<React.PropsWithChildren, { message: string }> {
+  state = { message: '' };
+  static getDerivedStateFromError(error: unknown) {
+    return { message: (error instanceof Error && error.message || '请重新加载界面后重试。').slice(0, 240) };
+  }
+  render() {
+    if (!this.state.message) return this.props.children;
+    return <main className="welcome recovery" role="alert">
+      <h1>界面遇到意外异常</h1>
+      <p>{this.state.message}</p>
+      <button className="primary" onClick={() => window.location.reload()}>重新加载界面</button>
+    </main>;
+  }
 }
 
 function App() {
@@ -112,7 +130,10 @@ function App() {
   const [railCollapsed, setRailCollapsed] = useState(false);
   useEffect(() => { setArchOverlay(null); setComposerDraft(null); }, [projectId]);
   const [indexes, setIndexes] = useState<Record<string, any>>({});
-  const [showDetail, setShowDetail] = useState(false);
+  const [showDetail, setShowDetail] = useState<boolean>();
+  const [fileFocus, setFileFocus] = useState<{ snapshot: string; path: string; line: number }>();
+  const [analysisPreviewId, setAnalysisPreviewId] = useState('');
+  const [probing, setProbing] = useState(true);
   const [openedEvidence, setOpenedEvidence] = useState<{ scope: string; item: SourceEvidence }>();
   const [showCatalog, setShowCatalog] = useState(false);
   const [archiveVisible, setArchiveVisible] = useState(false);
@@ -125,6 +146,10 @@ function App() {
 
   const expandMode = data.default_engine ?? 'codex';
   const analysisMode = analysisModes[expandMode];
+  const profile = data.providers.find(p => p.provider_id === expandMode);
+  const engineStatus = probing ? '检测中…' : profile?.status === 'available' ? '已就绪'
+    : expandMode === 'codex' && profile?.status === 'auth_required' ? 'Codex 待登录'
+    : expandMode === 'mcp' || expandMode === 'codex_desktop' ? '需确认工程连接' : '尚未配置';
   const readingScope = useRef('');
   const emptyEntrance = useRef<'overview' | 'walk'>('overview');
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -132,11 +157,15 @@ function App() {
   const modalRef = useRef<HTMLDialogElement>(null);
   const starting = useRef(false);
   const projectSwitch = useRef(0);
+  const removingProject = useRef('');
   const freshnessChecks = useRef(new Map<string, number>());
   const navigation = useRef<{ scope: string; value: Partial<ReadingState> } | null>(null);
 
   const project = data.projects.find(p => p.project_id === projectId);
   const scenario = data.scenarios.find(s => s.scenario_id === scenarioId);
+  const lastCheck = data.project_freshness?.[projectId];
+  const projectFreshness = lastCheck?.snapshot_id === project?.snapshot_id ? lastCheck : undefined;
+  const workspaceMissing = !!projectFreshness?.workspace_missing;
 
   const overviewFeature = data.scenarios.find(s => s.scenario_id === project?.overview_scenario_id)?.feature_id;
   const userFeatures = data.features
@@ -150,21 +179,28 @@ function App() {
   const latestOverview = data.explanations.findLast(item => item.scenario_id === project?.overview_scenario_id && item.result.binding.project_id === projectId);
   const viewingOverview = storedReading.entrance === 'overview' && ['system', 'map', 'modules'].includes(storedReading.view);
   const architecture = useArchitectureDocument(projectId, JSON.stringify([project?.snapshot_id, latestOverview?.result_id]), api.invoke,
-    viewingOverview && storedReading.view !== 'modules' && (!storedReading.result_id || storedReading.result_id === latestOverview?.result_id));
+    !workspaceMissing && !project?.fictional && viewingOverview && storedReading.view !== 'modules' &&
+      (!storedReading.result_id || storedReading.result_id === latestOverview?.result_id));
   const branchExplanations = useMemo(() => data.explanations.filter(e => explanationOnBranch(e, architecture.activeBranch)),
     [data.explanations, architecture.activeBranch]);
   const branchData = { ...data, explanations: branchExplanations };
   const explanation = selectedSceneExplanation(sceneExplanations, storedReading, architecture.activeBranch);
   const branchOverview = branchExplanations.findLast(e => e.scenario_id === project?.overview_scenario_id && e.result.binding.project_id === projectId);
-  const maintainedView = viewingOverview && (!explanation || explanation.result_id === branchOverview?.result_id);
-  const result = explanation?.result;
-  const architectureSource = data.explanations.find(item => item.result_id === architecture.doc?.source_explanation_id);
+  const hasArchitectureContent = !!architecture.doc && (architecture.doc.version > 0 || architecture.editMode ||
+    architecture.doc.modules.length > 0 || architecture.doc.relations.length > 0);
+  const currentOverview = viewingOverview && (!explanation || explanation.result_id === branchOverview?.result_id);
+  const canSwitchSource = currentOverview && hasArchitectureContent && explanation && architecture.doc?.source_explanation_id !== explanation.result_id;
+  const architectureSourceMode = canSwitchSource && analysisPreviewId === explanation.result_id && !architecture.editMode ? 'latest_analysis' : 'maintained';
+  const maintainedView = currentOverview && architectureSourceMode === 'maintained';
+  const architectureSource = sceneExplanations.find(item => item.result_id === architecture.doc?.source_explanation_id);
   const projected = useMemo(() => {
-    if (!maintainedView || !architecture.doc) return;
+    if (!maintainedView || !hasArchitectureContent || !architecture.doc) return;
     const view = architectureDocumentToAnalysisResult(architecture.doc, architectureSource?.result);
     // A manual-first document has no analysis baseline. Its code browser uses the project's frozen snapshot.
     return view.binding.source_snapshot_id ? view : { ...view, binding: { ...view.binding, source_snapshot_id: project?.snapshot_id ?? '' } };
-  }, [maintainedView, architecture.doc, architectureSource, project?.snapshot_id]);
+  }, [maintainedView, hasArchitectureContent, architecture.doc, architectureSource, project?.snapshot_id]);
+  const persistedExplanation = projected ? architectureSource : explanation;
+  const result = persistedExplanation?.result;
   const paneResult = projected ?? result;
   // Older reading positions stored a bare edge ID while all IDs were globally unique.
   const reading = useMemo(() => {
@@ -200,15 +236,13 @@ function App() {
   const overviewSectionsVisible = overview && reading.view === 'system' && !project?.fictional;
   const walkNavigation = reading.entrance === 'walk' && !engineeringReading;
   const catalogExplanation = branchExplanations.findLast(e => e.scenario_id === project?.overview_scenario_id && e.result.feature_catalog);
-  const lastCheck = data.project_freshness?.[projectId];
-  const projectFreshness = lastCheck?.snapshot_id === project?.snapshot_id ? lastCheck : undefined;
-  const freshness = !catalogReading && explanation && project ? explanationFreshness(explanation, project.snapshot_id, projectFreshness?.changed_files ?? []) : undefined;
+  const freshness = !catalogReading && persistedExplanation && project ? explanationFreshness(persistedExplanation, project.snapshot_id, projectFreshness?.changed_files ?? []) : undefined;
   const capabilityCount = catalogExplanation?.result.feature_catalog?.groups.reduce((n, g) => n + g.node_ids.length, 0) || 0;
   const featureReading = reading.entrance === 'walk' && !!scenarioId && ['timeline', 'collaboration', 'files'].includes(reading.view);
   const walkthroughInspector = featureReading || (reading.entrance === 'walk' && reading.view === 'functions');
-  const readingGuide = useMemo(() => featureReading && result ? featureReadingModel(result) : undefined, [featureReading, result]);
-  const readingObject = useMemo(() => result && readingGuide ? readingObjectDetail(result, readingGuide, reading.selected, reading.reading_path) : undefined,
-    [result, readingGuide, reading.selected, reading.reading_path]);
+  const readingGuide = useMemo(() => walkthroughInspector && result ? featureReadingModel(result) : undefined, [walkthroughInspector, result]);
+  const readingObject = useMemo(() => featureReading && result && readingGuide ? readingObjectDetail(result, readingGuide, reading.selected, reading.reading_path) : undefined,
+    [featureReading, result, readingGuide, reading.selected, reading.reading_path]);
   const businessReading = reading.view === 'timeline' && !!result && timelineModel(result).ordered;
   const systemReading = overview && ['system', 'map', 'modules'].includes(reading.view);
 
@@ -233,7 +267,6 @@ function App() {
   const detailDrawer = width < 1280;
   const architectureReading = overview && ['system', 'map'].includes(reading.view);
   const hasDetailSelection = reading.view === 'functions' ? !!(selectedNode?.kind === 'function' || selectedCall || functionStep) : !!reading.selected;
-  const detailVisible = (!featureReading && !architectureReading && reading.view !== 'functions') || hasDetailSelection || reading.detail_tab !== 'details' || showDetail;
   const readingKey = `${projectId}/${scenarioId || emptyEntrance.current}/${windowMode}`;
   const activeReadingKey = useRef(readingKey);
   activeReadingKey.current = readingKey;
@@ -376,8 +409,13 @@ function App() {
   ]);
 
   const latestRun = sceneRuns.at(-1);
-  const running = sceneRuns.find(r => ['queued', 'waiting_agent', 'running', 'validating', 'cancel_requested'].includes(r.status));
+  const running = sceneRuns.find(r => activeStatuses.has(r.status));
   const activityRun = preview ? previewRun : running || latestRun;
+  const detailVisible = showDetail ?? ((!featureReading && !architectureReading && reading.view !== 'functions') ||
+    hasDetailSelection || reading.detail_tab !== 'details' || (!paneResult && !!activityRun));
+  const detailOpen = detailDrawer ? !!showDetail : detailVisible;
+  const runIndicator = activityRun && (activeStatuses.has(activityRun.status) || ['failed', 'blocked_external'].includes(activityRun.status));
+  const autoProgress = showDetail === undefined && !paneResult && runIndicator && reading.detail_tab === 'details' && reading.view !== 'files';
   const completedExplanation = data.explanations.find(e => e.result.binding.run_id === activityRun?.binding.run_id);
   const projectTasks = data.runs.filter(r => !r.reading_question_id && r.binding.project_id === projectId && ['queued', 'waiting_agent', 'running', 'validating', 'cancel_requested'].includes(r.status));
   const otherProjectTasks = projectTasks.filter(r => !r.overview_parent_run_id);
@@ -386,7 +424,7 @@ function App() {
     .filter(task => task.reading?.scenario_id === scenarioId)
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0];
   const questionLocation = readingQuestionTarget(
-    result,
+    persistedExplanation?.result,
     reading,
     currentFeature?.feature_id || projectId,
     data.snapshots.find(s => s.source_snapshot_id === (result?.binding.source_snapshot_id || project?.snapshot_id)),
@@ -437,10 +475,14 @@ function App() {
   function switchView(view: string, overrides: Partial<ReadingState> = {}) {
     closePopovers();
     if (view !== 'system') setArchOverlay(null);
-    if (view === 'files') overrides = { files_open: false, detail_tab: 'details', ...overrides };
+    if (view === 'files') overrides = { detail_tab: 'details', ...overrides };
+    setShowDetail(undefined);
     setReading(r => {
       const featurePosition = featureViewPosition(r, view, result?.binding.source_snapshot_id || '');
-      if (featurePosition) return { ...featurePosition, ...overrides };
+      if (featurePosition) {
+        const selection = result && overrides.selected === undefined ? diagramSelection(result, r, view, overrides.function_mode) : {};
+        return { ...featurePosition, ...selection, ...overrides };
+      }
       if (r.view === view) return { ...r, ...overrides };
       const { selected, file, evidence_id, source_snapshot_id, mode, detail_tab, zoom, stage, result_id, result_branch_key } = r;
       const savedState = { selected, file, evidence_id, source_snapshot_id, mode, detail_tab, zoom, stage, result_id, result_branch_key };
@@ -484,13 +526,15 @@ function App() {
 
   useEffect(() => {
     let current = true;
+    void api.invoke('settings').then(setSettings).catch(() => {});
+    void api.invoke('providers_probe').then(reload).catch(() => {}).finally(() => setProbing(false));
     void (async () => {
       const d = await reload();
       if (!current) return;
       const last = await api.invoke('reading_get', { key: 'last-session' });
-      if (!current) return;
+      if (!current || projectSwitch.current) return;
       const initialProject = d.projects.find(p => p.project_id === last?.project_id) ?? d.projects[0];
-      const savedScene = d.scenarios.some(s => s.scenario_id === last?.scenario_id) ? last.scenario_id : '';
+      const savedScene = d.scenarios.some(s => s.project_id === initialProject?.project_id && s.scenario_id === last?.scenario_id) ? last.scenario_id : '';
       emptyEntrance.current = last?.entrance === 'walk' ? 'walk' : 'overview';
       setProjectId(initialProject?.project_id || '');
       setScenarioId(savedScene || (emptyEntrance.current === 'walk' ? '' : initialProject?.overview_scenario_id || ''));
@@ -609,6 +653,7 @@ function App() {
     if (loadedKey !== readingKey || !projectId) return;
     setSaved('保存中…');
     const timer = setTimeout(() => {
+      if (removingProject.current === projectId) return;
       void api
         .invoke('reading_save', { key: readingKey, value: reading })
         .then(() => setSaved('阅读位置已保存'))
@@ -619,7 +664,7 @@ function App() {
     }, 180);
     return () => {
       clearTimeout(timer);
-      if (activeReadingKey.current !== readingKey) {
+      if (activeReadingKey.current !== readingKey && removingProject.current !== projectId) {
         void api.invoke('reading_save', { key: readingKey, value: reading }).catch(e => setError(e.message));
       }
     };
@@ -707,10 +752,72 @@ function App() {
     emptyEntrance.current = last?.entrance === 'walk' ? 'walk' : 'overview';
     navigation.current = null;
     setProjectId(p.project_id);
+    setAnalysisPreviewId('');
     setScenarioId(savedScene?.scenario_id || (last?.scenario_id === '' ? '' : p.overview_scenario_id || ''));
     setSearch('');
     setShowCatalog(false);
-    setShowDetail(false);
+    setShowDetail(undefined);
+    return true;
+  }
+
+  async function openDemo() {
+    const switchVersion = projectSwitch.current;
+    const p = await api.invoke<Project>('demo');
+    const workspace = await reload();
+    if (projectSwitch.current !== switchVersion) return;
+    if (!await chooseProject(p, workspace)) return;
+    const scenes = workspace.scenarios.filter(s => s.project_id === p.project_id && !s.archived);
+    const overviewId = p.overview_scenario_id ?? workspace.projects.find(item => item.project_id === p.project_id)?.overview_scenario_id;
+    const target = scenes.find(s => s.scenario_id === overviewId) ?? scenes[0];
+    emptyEntrance.current = !target || target.scenario_id === overviewId ? 'overview' : 'walk';
+    setScenarioId(target?.scenario_id ?? '');
+    navigation.current = { scope: p.project_id + '/' + (target?.scenario_id ?? ''),
+      value: emptyEntrance.current === 'overview' ? overviewLanding : { ...overviewLanding, entrance: 'walk', view: 'timeline' } };
+  }
+
+  useEffect(() => {
+    if (removingProject.current && projectId !== removingProject.current) removingProject.current = '';
+  }, [projectId]);
+
+  function showWelcome() {
+    ++projectSwitch.current;
+    setProjectId('');
+    setScenarioId('');
+    setReading(defaults);
+    setLoadedKey('');
+    setShowDetail(undefined);
+    setShowCatalog(false);
+    setSearch('');
+    readingScope.current = '';
+    navigation.current = null;
+  }
+
+  async function removeProject() {
+    const request = projectSwitch.current;
+    removingProject.current = projectId;
+    try {
+      await api.invoke('project_remove', { project_id: projectId });
+    } catch (error) {
+      removingProject.current = '';
+      throw error;
+    }
+    const workspace = await reload();
+    if (request !== projectSwitch.current) return;
+    if (workspace.projects.length) await chooseProject(workspace.projects[0], workspace);
+    else showWelcome();
+  }
+
+  async function rebindProject() {
+    const root_path = await api.invoke<string | null>('pick_project_path');
+    if (!root_path) return;
+    await api.invoke('project_rebind', { project_id: projectId, root_path });
+    freshnessChecks.current.set(projectId, Date.now());
+    try {
+      await api.invoke('check_freshness', { project_id: projectId });
+    } finally {
+      await reload();
+    }
+    setNotice('已重新绑定工程目录，历史快照保持不变。');
   }
 
   async function restoreEngineering() {
@@ -749,7 +856,7 @@ function App() {
     setScenarioId(id);
     setSearch('');
     setShowCatalog(false);
-    setShowDetail(false);
+    setShowDetail(undefined);
   }
 
   function selectFunctionRelation(edgeId: string) {
@@ -791,7 +898,7 @@ function App() {
     }));
     if (!id) {
       setShowDetail(false);
-    } else if (detailDrawer || reading.view === 'functions') {
+    } else {
       previousFocus.current = document.activeElement as HTMLElement;
       setShowDetail(true);
     }
@@ -806,28 +913,42 @@ function App() {
   function evidence(e: SourceEvidence) {
     setOpenedEvidence({ scope: evidenceScope ?? readingKey, item: e });
     patch({ mode: 'normal', file: e.path, evidence_id: e.evidence_id, source_snapshot_id: e.source_snapshot_id, detail_tab: 'evidence' });
-    setShowDetail(featureReading || reading.view === 'functions' || detailDrawer);
+    setShowDetail(true);
   }
 
-  function chooseFile(file: string, indexSnapshotId?: string) {
+  function chooseFile(file: string, indexSnapshotId?: string, line?: number) {
     if (featureReading) {
       readingFile(file);
       return;
     }
     const folders = file.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'));
+    const fileSnapshotId = indexSnapshotId || sourceSnapshotId;
+    setFileFocus(line ? { snapshot: fileSnapshotId, path: file, line } : undefined);
     if (indexSnapshotId) setSearch('');
-    switchView('files', { file, evidence_id: '', selected: '', source_snapshot_id: indexSnapshotId || sourceSnapshotId, mode: 'normal', detail_tab: 'details',
-      ...(indexSnapshotId && { files_open: true, expanded: [...new Set([...reading.expanded, ...folders])] }) });
+    switchView('files', { file, evidence_id: '', selected: '', source_snapshot_id: fileSnapshotId, mode: 'normal', detail_tab: 'details',
+      ...(indexSnapshotId && result?.binding.source_snapshot_id === fileSnapshotId && { result_id: result.result_id, result_branch_key: undefined }),
+      ...(file !== selectedFile && { scroll: { ...reading.scroll, 'detail-files-details': { top: 0, left: 0 } } }),
+      ...(indexSnapshotId && { expanded: [...new Set([...reading.expanded, ...folders])] }) });
     setShowCatalog(false);
-    if (detailDrawer) setShowDetail(true);
+    setShowDetail(true);
   }
 
   function navigateFeature(view: string, focus = '') {
     setSearch('');
     switchView(view, { pinned: false, reading_focus: focus, scroll: { ...reading.scroll, [`canvas-${view}`]: { top: 0, left: 0 } } });
-    setShowDetail(false);
     setShowCatalog(false);
   }
+
+  function openFunction(target: string, function_mode: 'calls' | 'time') {
+    if (!result || !canSelectObject(target)) return;
+    setSearch('');
+    switchView('functions', { function_mode, ...diagramSelection(result, reading, 'functions', function_mode, target) });
+    setShowDetail(true);
+  }
+  const functionLinks = {
+    onOpenFunctionCalls: (target: string) => openFunction(target, 'calls'),
+    onOpenFunctionSequence: (target: string) => openFunction(target, 'time'),
+  };
 
   function selectReading(key: string) {
     if (!canSelectObject(key)) return;
@@ -884,7 +1005,9 @@ function App() {
 
   async function openLocalProject(analyze: boolean) {
     const switchVersion = projectSwitch.current;
-    const p = await api.invoke<Project>('open_project_path', { path: formName.trim() });
+    const path = projectPath(formName);
+    if (!path) throw Error('请选择工程文件夹或输入本地工程路径。');
+    const p = await api.invoke<Project>('open_project_path', { path });
     let target = '';
     let needsConnection = false;
     try {
@@ -983,6 +1106,10 @@ function App() {
 
   async function requestAnalysis(overview = false, refreshFirst = false) {
     if (starting.current || pending || running || !project) return;
+    if (refreshFirst && workspaceMissing) {
+      setNotice('请先重新绑定工程目录，再刷新快照。');
+      return;
+    }
     starting.current = true;
     setPending(true);
     const readingAtStart = activeReadingKey.current;
@@ -1045,6 +1172,7 @@ function App() {
 
   function viewCompleted() {
     if (!completedExplanation) return;
+    if (architectureReading) setAnalysisPreviewId(completedExplanation.result_id);
     patch({
       scroll: { ...reading.scroll, [`canvas-${reading.view}`]: { top: 0, left: 0 }, [`detail-${reading.view}-details`]: { top: 0, left: 0 } },
       result_id: completedExplanation.result_id,
@@ -1155,7 +1283,7 @@ function App() {
   function showRun() {
     setReading(r => ({ ...r, detail_tab: 'agent', scroll: { ...r.scroll, [`detail-${r.view}-agent`]: { top: 0, left: 0 } } }));
     setActivityFocus(n => n + 1);
-    setShowDetail(walkthroughInspector || detailDrawer);
+    setShowDetail(true);
   }
 
   const analysisLabel = pending
@@ -1213,7 +1341,7 @@ function App() {
   const canRevalidate =
     previewRun?.status === 'failed' &&
     !previewRun.overview_format &&
-    previewRun.provider_id === 'codex' &&
+    (previewRun.provider_id === 'codex' || previewRun.execution_mode === 'dsh') &&
     !previewRun.dsh_overview_format &&
     !previewRun.dsh_function_format;
   const needsFunctionGraphs = (!!preview && !previewGraphs?.ready) ||
@@ -1271,7 +1399,7 @@ function App() {
   );
 
   const analysisButton = !needsFunctionGraphs && (
-    <button className="primary analysis-start" disabled={pending || project?.fictional || !!indexes[projectId]} onClick={beginAnalysis}>
+    <button className="primary analysis-start" disabled={pending || project?.fictional || !!indexes[projectId] || (workspaceMissing && !running && (overview || catalogReading))} onClick={beginAnalysis}>
       {analysisLabel}
     </button>
   );
@@ -1284,7 +1412,7 @@ function App() {
         {expandMode === 'codex' && <label>Codex 模型
           <CodexModelSelect {...codexModel} label="Codex 模型" disabled={pending}/>
         </label>}
-        <button onClick={showMcp}>连接 Agent</button>
+        <button onClick={showMcp}>设置与 AI 引擎</button>
         <p>{analysisMode.description}</p>
       </div>
     </details>
@@ -1435,9 +1563,11 @@ function App() {
     if (tab === 'functions:calls' || tab === 'functions:time') {
       const function_mode = tab === 'functions:time' ? 'time' : 'calls';
       if (preview) patch({ view: 'functions', function_mode });
+      else if (reading.view === 'functions') patch({ function_mode, ...(result && diagramSelection(result, reading, 'functions', function_mode)) });
       else {
-        if (reading.view !== 'functions') navigateFeature('functions');
-        patch({ function_mode });
+        setSearch('');
+        switchView('functions', { function_mode, pinned: false });
+        setShowCatalog(false);
       }
     } else if (preview) patch({ view: tab });
     else navigateFeature(tab);
@@ -1500,20 +1630,20 @@ function App() {
     const firstEvidence = paneResult?.evidence.find(item => object?.evidence_ids.includes(item.evidence_id));
     setSearch('');
     setShowCatalog(false);
-    setShowDetail(!!object && detailDrawer);
     scrollArchitectureToTop();
     switchView('system', {
       mode: 'normal',
       catalog_hidden: true,
       selected: objectId,
       pinned: false,
-      result_id: result?.result_id || '',
+      result_id: explanation?.result_id || '',
       detail_tab: firstEvidence ? 'evidence' : 'details',
       file: firstEvidence?.path || '',
       evidence_id: firstEvidence?.evidence_id || '',
       source_snapshot_id: paneResult?.binding.source_snapshot_id || '',
       scroll: { ...reading.scroll, 'canvas-system': { top: 0, left: 0 }, 'detail-system-evidence': { top: 0, left: 0 } },
     });
+    if (object) setShowDetail(true);
   }
 
   function inspectComponent(id: string) {
@@ -1593,6 +1723,12 @@ function App() {
 
   const detail = (
     <DetailPane
+      {...functionLinks}
+      onOpenBusinessStep={readingStep}
+      desktopReady={desktopReady}
+      chooseFile={chooseFile}
+      focusLine={fileFocus?.snapshot === sourceSnapshotId && fileFocus.path === selectedFile ? fileFocus.line : undefined}
+      explanationResultId={persistedExplanation?.result_id ?? null}
       editor={maintainedView ? architecture : undefined}
       data={data}
       project={project}
@@ -1600,7 +1736,7 @@ function App() {
       scenario={scenario}
       scenarioId={scenarioId}
       currentFeature={currentFeature}
-      reading={reading}
+      reading={autoProgress ? { ...reading, detail_tab: 'agent' } : reading}
       loadedKey={loadedKey}
       activityFocus={activityFocus}
       analysisScope={analysisScope}
@@ -1641,7 +1777,11 @@ function App() {
       questionLocation={questionLocation}
       clue={clue}
       setClue={setClue}
-      patch={patch}
+      patch={value => {
+        if (value.detail_tab) setShowDetail(true);
+        if (architectureReading && value.result_id) setAnalysisPreviewId(value.result_id);
+        patch(value);
+      }}
       setShowDetail={setShowDetail}
       savePosition={savePosition}
       select={select}
@@ -1650,7 +1790,7 @@ function App() {
       readingFile={readingFile}
       readingStep={readingStep}
       inspectComponent={inspectComponent}
-      openFeature={id => void openCapability(id, projected ? architectureSource : explanation)}
+      openFeature={id => void openCapability(id, persistedExplanation)}
       askHere={askHere}
       showRun={showRun}
       reload={reload}
@@ -1661,11 +1801,6 @@ function App() {
       action={action}
     />
   );
-
-  function proposeRequirement() {
-    setFocusDevelopment(true);
-    switchView('engineering', { mode: 'normal', catalog_hidden: true });
-  }
 
   const featureContextOptions: FeatureContextOption[] = project
     ? data.scenarios
@@ -1714,8 +1849,37 @@ function App() {
     />
   );
 
+  function switchArchitectureSource(id: string) {
+    setAnalysisPreviewId(id);
+    setOpenedEvidence(undefined);
+    setShowDetail(undefined);
+    patch({ selected: '', file: '', evidence_id: '', source_snapshot_id: '', detail_tab: 'details', pinned: false });
+  }
+
+  const analysisSnapshot = data.snapshots.find(s => s.source_snapshot_id === explanation?.result.binding.source_snapshot_id);
+  const architectureSourceSwitcher = canSwitchSource && (
+    <div className="architecture-source-switcher row" role="group" aria-label="架构来源">
+      <button aria-pressed={maintainedView} onClick={() => !maintainedView && switchArchitectureSource('')}>维护中的架构</button>
+      <button aria-pressed={!maintainedView} disabled={architecture.editMode}
+        onClick={() => maintainedView && switchArchitectureSource(explanation.result_id)}>本次分析架构</button>
+      {architecture.editMode ? <small>保存或取消编辑后可切换架构。</small> : <>
+        <button disabled={workspaceMissing || !analysisSnapshot || !explanation.result.architecture?.node_ids.length || architecture.maintenanceBusy || architecture.updateBusy !== 'idle'}
+          onClick={() => void action(async () => {
+            if (!analysisSnapshot) return;
+            await architecture.adoptAnalysis(explanation, analysisSnapshot);
+            if (activeReadingKey.current === readingKey) switchArchitectureSource('');
+          }, '已建立维护基线，旧版可从版本历史恢复。')}>采用本次分析建立维护基线</button>
+        <small>采用后将替换维护内容，旧版保留在版本历史中。</small>
+      </>}
+    </div>
+  );
+
   const canvas = (
     <CanvasPane
+      {...functionLinks}
+      architectureSourceSwitcher={architectureSourceSwitcher}
+      hideBottomSelection={detailVisible && !detailDrawer}
+      showRun={showRun}
       editor={maintainedView ? architecture : undefined}
       onReviewResolved={item => {
         if ((item.operation ?? item.category) === 'dataflow_change')
@@ -1747,7 +1911,7 @@ function App() {
       featureReading={featureReading}
       readingGuide={readingGuide}
       featurePurpose={featurePurpose}
-      explanation={explanation}
+      explanation={persistedExplanation}
       featureName={currentFeature?.name}
       result={result}
       overviewRun={overviewRun}
@@ -1803,7 +1967,7 @@ function App() {
     rename: '重命名场景',
     open: '打开工程',
     build: '构建条件',
-    settings: '连接 Agent',
+    settings: '设置与 AI 引擎',
   };
 
   const navToggle = (
@@ -1828,7 +1992,7 @@ function App() {
     </button>
   );
 
-  const boundSnapshotId = result?.binding.source_snapshot_id || project?.snapshot_id || '';
+  const boundSnapshotId = sourceSnapshotId;
   const refreshSource = () => void action(() => api.invoke('refresh', { project_id: projectId }), '已冻结新快照；历史说明保留原来源');
   const sourceOptions = (
     <details className="source-options">
@@ -1837,7 +2001,7 @@ function App() {
         <span className="source-badge" title={boundSnapshotId}>
           来源 {short(boundSnapshotId)}
         </span>
-        <button onClick={refreshSource}>刷新来源</button>
+        <button disabled={workspaceMissing || project?.fictional} onClick={refreshSource}>刷新来源</button>
       </div>
     </details>
   );
@@ -1856,6 +2020,14 @@ function App() {
           if (p) void chooseProject(p);
         }}
         onOpen={() => openModal('open')}
+        onHome={showWelcome}
+        engineStatus={engineStatus}
+        onRebind={() => void action(rebindProject)}
+        onRemove={() => void action(removeProject)}
+        onBuildConfig={() => {
+          setFormQuestion(project?.build_config || '');
+          setModal('build');
+        }}
         onSettings={showMcp}
         onNavigate={openWorkbench}
       />
@@ -1888,44 +2060,34 @@ function App() {
 
         {!project ? (
           <main className="welcome">
-            <span className="eyebrow">ARC / LOCAL WORKSPACE</span>
-            <h1>看清工程。读懂一条真实路径。</h1>
-            <p>选择工程后，在 ARC 内完成分析、看图和追问。结论可追溯，历史保存在本机。</p>
+            <span className="eyebrow">ARC / 本地工作台</span>
+            <h1>读懂一个陌生工程</h1>
+            <p>浏览工程结构、调用关系与源码依据。无需配置 AI 即可开始阅读。</p>
             <div className="row">
-              <button className="primary" onClick={() => openModal('open')}>
-                打开并理解工程
-              </button>
-              <button onClick={() => void restoreEngineering()}>恢复工程记录</button>
-              <button
-                onClick={() =>
-                  void action(async () => {
-                    const p = await api.invoke<Project>('demo');
-                    await reload();
-                    void chooseProject(p);
-                    setScenarioId((await reload()).scenarios.find(s => s.project_id === p.project_id)?.scenario_id || '');
-                  })
-                }
-              >
-                查看明确标记的演示
-              </button>
+              <button className="primary" onClick={() => openModal('open')}>打开本地工程</button>
+              <button disabled={pending} onClick={() => {
+                setPending(true);
+                void action(openDemo).finally(() => setPending(false));
+              }}>体验示例</button>
+              <button className="quiet" onClick={() => void restoreEngineering()}>恢复工程记录</button>
             </div>
-            <div className="welcome-grid">
-              <article>
-                <b>01 / 工程全貌</b>
-                <p>模块地图、文件用途、依赖边界。</p>
-              </article>
-              <article>
-                <b>02 / 功能走读</b>
-                <p>关键调用、输入输出、阶段时序。</p>
-              </article>
-              <article>
-                <b>03 / 来源核对</b>
-                <p>冻结快照、真实行号、版本比较。</p>
-              </article>
+            {!!data.projects.length && <section className="welcome-recent">
+              <h2>最近工程</h2>
+              {data.projects.slice(-6).reverse().map(p =>
+                <button key={p.project_id} onClick={() => void chooseProject(p)}>
+                  <strong>{projectLabel(p)}</strong><small>{p.fictional ? '示例工程' : p.root_path}</small>
+                </button>)}
+            </section>}
+            <div className="welcome-engine row">
+              <span role="status">AI 分析引擎：{engineStatus}</span> · <button className="quiet" onClick={showMcp}>去设置</button>
             </div>
           </main>
         ) : (
           <>
+            {workspaceMissing && <div className="result-status" role="status">
+              <span>原工程目录不可访问或尚未重新绑定，当前以冻结快照只读查看</span>
+              <button onClick={() => void action(rebindProject)}>重新绑定目录…</button>
+            </div>}
             {!engineeringReading && (
               <div className={overview ? 'context overview-context' : catalogReading ? 'context catalog-context' : 'context'}>
                 <div className="context-heading">
@@ -1981,7 +2143,6 @@ function App() {
                     )}
                     {analysisMenu}
                   </div>
-                  {overview && !project.fictional && <button onClick={proposeRequirement}>提出新需求</button>}
                   <details className="context-edit-actions">
                     <summary>更多操作</summary>
                     <div className="popover-content">
@@ -2019,7 +2180,7 @@ function App() {
                       {catalogReading && (
                         <>
                           <span className="source-badge" title={boundSnapshotId}>来源 {short(boundSnapshotId)}</span>
-                          <button onClick={refreshSource}>刷新来源</button>
+                          <button disabled={workspaceMissing || project.fictional} onClick={refreshSource}>刷新来源</button>
                         </>
                       )}
                     </div>
@@ -2058,7 +2219,7 @@ function App() {
                     <button className={`saved-analysis ${freshness.kind}`} onClick={showRun}>
                       {freshness.kind === 'affected' ? '旧版本说明 · 所引源码已变更'
                         : freshness.kind === 'other_changed' ? freshness.count ? '历史快照 · 工作区有其他改动' : '历史快照 · 已保存说明'
-                        : '已保存说明 · 查看真实过程'}
+                        : '已保存说明 · 查看分析过程'}
                     </button>
                   )}
                 </div>
@@ -2068,14 +2229,16 @@ function App() {
                     <button className="primary workspace-question" onClick={askHere}>
                       提问
                     </button>
+                    <button onClick={showRun}>
+                      {runIndicator && <i className="workspace-run-dot" data-status={activityRun.status} aria-hidden="true" />}
+                      分析进度
+                    </button>
                     <button
                       className="workspace-detail-toggle"
-                      onClick={() => {
-                        setShowDetail(true);
-                        patch({ detail_tab: 'details' });
-                      }}
+                      aria-expanded={detailOpen}
+                      onClick={() => setShowDetail(!detailOpen)}
                     >
-                      详情
+                      {detailOpen ? '收起详情' : '展开详情'}
                     </button>
                   </div>
                 )}
@@ -2110,7 +2273,7 @@ function App() {
               !waitingMcp &&
               !running &&
               completedExplanation &&
-              completedExplanation.result_id !== result?.result_id && (
+              completedExplanation.result_id !== explanation?.result_id && (
                 <div className="result-status">
                   <span>
                     本次分析已保存{result ? '；当前仍在阅读旧版' : ''}
@@ -2124,9 +2287,10 @@ function App() {
               !catalogReading &&
               activityRun &&
               activityRun.status !== 'completed' &&
-              !(reading.detail_tab === 'agent' && reading.mode !== 'compare' && (!detailDrawer || showDetail)) && (
+              !((autoProgress || reading.detail_tab === 'agent') && reading.mode !== 'compare' && detailOpen) && (
                 <RunActivity
                   key={activityRun.binding.run_id}
+                  hasExplanation={!!persistedExplanation}
                   collapsible
                   detailed
                   run={activityRun}
@@ -2196,12 +2360,6 @@ function App() {
                       });
                     }
                   }}
-                  onRestored={id =>
-                    void reload().then(workspace => {
-                      const restored = workspace.projects.find(p => p.project_id === id);
-                      if (restored) void chooseProject(restored, workspace);
-                    })
-                  }
                   onReading={returnToFeature}
                 />
               ) : reading.mode === 'compare' ? (
@@ -2267,7 +2425,12 @@ function App() {
                       ? `${sceneExplanations.length} 个说明版本 · ${sceneAnnotations.length} 条线索`
                       : '用途与关系待真实分析'}
                 </span>
-                <button onClick={() => patch({ ...defaults, entrance: reading.entrance, view: reading.view, catalog_hidden: overview, scenario_id: scenarioId })}>恢复默认布局</button>
+                <button onClick={() => {
+                  patch({ left_width: defaults.left_width, right_width: defaults.right_width, zoom: 1, catalog_hidden: overview });
+                  setRailCollapsed(false);
+                  setShowCatalog(false);
+                  setShowDetail(undefined);
+                }}>恢复默认布局</button>
               </footer>
             )}
           </>
@@ -2311,7 +2474,6 @@ function App() {
               refreshMcp={refreshMcp}
               action={action}
               reload={reload}
-              chooseProject={chooseProject}
               restoreEngineering={restoreEngineering}
               onOpenBuildConfig={config => {
                 setFormQuestion(config);
@@ -2360,4 +2522,4 @@ function App() {
   );
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<AppErrorBoundary><App /></AppErrorBoundary>);

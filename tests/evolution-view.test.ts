@@ -41,10 +41,11 @@ function radar(context: Awaited<ReturnType<typeof indexes>>, files: string[]): L
 }
 function node(id: string, file: string, kind: AnalysisResult['nodes'][number]['kind']): AnalysisResult['nodes'][number] {
   return {...example.nodes[0], node_id:id, label:id, description:id, kind, source_scope:{kind:'file', path:file},
-    evidence_ids:[id], claim_ids:[]};
+    function_details:undefined, evidence_ids:[id], claim_ids:[]};
 }
 function result(nodes: AnalysisResult['nodes']): AnalysisResult {
-  return {...example, nodes, edges:[], result_id:'old-reading', architecture:undefined, evidence:nodes.map(n => ({
+  return {...example, nodes, edges:[], result_id:'old-reading', architecture:undefined,
+    reading_guide:undefined, function_walkthroughs:undefined, evidence:nodes.map(n => ({
     ...example.evidence[0], evidence_id:n.node_id, path:n.source_scope!.path, role:'definition', line_start:1, line_end:1,
   }))};
 }

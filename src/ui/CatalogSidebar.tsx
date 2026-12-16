@@ -96,7 +96,8 @@ export function CatalogSidebar({
     if (!catalogExplanation || !feature.discovery || catalogOrder.has(feature.feature_id)) currentFeatures.push(feature);
     else historicalFeatures.push(feature);
   }
-  currentFeatures.sort((a, b) => (catalogOrder.get(a.feature_id) ?? Number.MAX_SAFE_INTEGER) - (catalogOrder.get(b.feature_id) ?? Number.MAX_SAFE_INTEGER));
+  const featureRank = (feature: Feature) => feature.sort_order < 0 ? feature.sort_order : catalogOrder.get(feature.feature_id) ?? Number.MAX_SAFE_INTEGER;
+  currentFeatures.sort((a, b) => featureRank(a) - featureRank(b));
 
   function renderFeature(feature: Feature, current: boolean) {
     const scene = data.scenarios.find(s => s.feature_id === feature.feature_id && s.kind === 'feature_overview');

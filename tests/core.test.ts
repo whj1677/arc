@@ -8,6 +8,7 @@ import {ArcService,overviewQuestion} from '../src/main/service';
 import {capture,readSource,sha,relativePath,safeFile,freshness,workspaceFiles} from '../src/main/snapshot';
 import {validateResult,normalizeTransport} from '../src/main/validation';
 import {JsonLines} from '../src/main/providers';
+import {catalogGraphState} from '../src/ui/discovery-state';
 import {execFileSync} from 'node:child_process';
 import {writeFileSync} from 'node:fs';
 import type {Run,Snapshot,AnalysisResult} from '../src/shared';
@@ -430,11 +431,29 @@ test('取消索引不会注册项目或发布残缺快照',async()=>{
   await assert.rejects(capture(project,'p',service.directory,'',controller.signal),/取消/);
   assert.equal(service.data().projects.length,0);service.store.close();
 });
-test('演示显式隔离、夹具锚点真实匹配，不能通过演示调用真实 Agent',async()=>{
-  const {service}=await context();const p=await service.loadDemo();assert.ok(p.fictional);
-  const data=service.data();assert.equal(data.explanations.length,1);assert.equal(data.explanations[0].result.provider.provider_id,'demo');
-  assert.equal(data.runs[0].validation?.anchors,'passed');
-  await assert.rejects(service.startRun(data.scenarios[0].scenario_id,'codex','abcdefgh'),/演示/);service.store.close();
+test('演示复用工程全貌和已展开的目录功能，锚点可核对且不能调用真实 Agent',async t=>{
+  const {service}=await context();t.after(()=>service.store.close());
+  const p=await service.loadDemo(),data=service.data();
+  assert.ok(p.fictional && p.overview_scenario_id);
+  assert.equal(p.name,'演示 · 配置应答与持久化');
+  assert.equal(data.explanations.length,2);
+  assert.ok(data.explanations.every(e=>e.result.provider.provider_id==='demo' && e.result.binding.source_snapshot_id===p.snapshot_id));
+  assert.equal(data.runs.length,2);
+  assert.ok(data.runs.every(r=>r.status==='completed' && r.validation?.anchors==='passed'));
+  const overview=data.explanations.find(e=>e.scenario_id===p.overview_scenario_id)!;
+  assert.equal(overview.result.architecture?.node_ids.length,4);
+  assert.deepEqual(overview.result.feature_catalog?.groups.flatMap(g=>g.node_ids),['feat-config-ack','feat-storage-drain']);
+  const {ready}=catalogGraphState(data,overview,'feat-config-ack');
+  assert.ok(ready);
+  assert.equal(data.scenarios.find(s=>s.scenario_id===ready.scenario_id)?.kind,'feature_overview');
+  const feature=data.features.find(f=>f.feature_id===ready.result.binding.feature_id);
+  assert.equal(feature?.name,'配置生效与 ACK 应答');
+  assert.deepEqual(feature.discovery,{result_id:overview.result_id,node_id:'feat-config-ack',source_snapshot_id:p.snapshot_id});
+  assert.equal(catalogGraphState(data,overview,'feat-storage-drain').ready,undefined);
+  assert.equal((await service.loadDemo()).project_id,p.project_id);
+  const again=service.data();
+  for(const key of ['features','scenarios','explanations','runs'] as const)assert.deepEqual(again[key],data[key]);
+  for(const scene of data.scenarios)await assert.rejects(service.startRun(scene.scenario_id,'codex','abcdefgh'),/演示/);
 });
 test('未知数据库版本拒绝打开，保留已有文件',async()=>{
   const {service}=await context();service.store.db.exec('PRAGMA user_version=99');service.store.close();

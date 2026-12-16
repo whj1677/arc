@@ -60,7 +60,7 @@ export const short = (s: string) => (s.length > 28 ? s.slice(0, 12) + '…' + s.
 
 export function closePopovers(except?: Node) {
   for (const menu of document.querySelectorAll<HTMLDetailsElement>(
-    '.analysis-options[open],.context-edit-actions[open],.source-options[open],.view-options[open],.canvas-filter[open],.feature-menu[open]',
+    '.analysis-options[open],.context-edit-actions[open],.source-options[open],.view-options[open],.canvas-filter[open],.feature-menu[open],.workbench-project-menu[open],.architecture-more-menu[open]',
   )) {
     if (!except || !menu.contains(except)) menu.open = false;
   }
