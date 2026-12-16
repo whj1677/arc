@@ -43,6 +43,10 @@ const ignored = new Set(['.git','node_modules','.arc-local','dist','release','.n
 export function generatedMarker(name:string, directory:boolean) {
   return directory ? name === 'CMakeFiles' : name === 'CMakeCache.txt' || name === 'build.ninja';
 }
+export function isPermissionError(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException)?.code;
+  return code === 'EPERM' || code === 'EACCES';
+}
 // A directory named build can contain authored source. Check build markers
 // in the listing already needed for traversal, without stat'ing every child.
 export async function sourceDirectoryEntries(directory:string) {
@@ -102,10 +106,15 @@ async function builtinGitIgnore(root:string):Promise<GitIgnore> {
     return !!rule&&!rule.negated;
   }
   async function load(dir:string,prefix:string) {
-    const entries=await sourceDirectoryEntries(dir)??[];
+    const entries=await sourceDirectoryEntries(dir).catch(error=>{
+      if(prefix&&isPermissionError(error))return null;
+      throw error;
+    })??[];
     if(entries.some(entry=>entry.name==='.git'))hasGit=true;
     if(entries.some(entry=>entry.name==='.gitignore'&&entry.isFile())){
-      const text=await fs.readFile(await safeFile(root,prefix+'.gitignore'),'utf8');
+      let text='';
+      try { text=await fs.readFile(await safeFile(root,prefix+'.gitignore'),'utf8'); }
+      catch(error){ if(!prefix||!isPermissionError(error))throw error; }
       for(const line of text.split(/\r?\n/)){
         if(line.startsWith('#'))continue;
         const negated=line.startsWith('!');
@@ -142,7 +151,11 @@ export async function ignoredByGit(root:string, strictGit = false):Promise<GitIg
 export async function* workspacePaths(root:string, includePath?: (file:string)=>boolean, strictGit = false): AsyncGenerator<string> {
   const gitIgnored=await ignoredByGit(root, strictGit);
   async function* walk(dir:string,prefix=''): AsyncGenerator<string> {
-    for(const entry of await sourceDirectoryEntries(dir)??[]){
+    const entries=await sourceDirectoryEntries(dir).catch(error=>{
+      if(prefix&&isPermissionError(error))return null;
+      throw error;
+    });
+    for(const entry of entries??[]){
       const rel=prefix?`${prefix}/${entry.name}`:entry.name;
       if(gitIgnored.isIgnored(rel,entry.isDirectory())||excludedEntry(entry.name)||entry.isSymbolicLink())continue;
       if(includePath && !includePath(rel))continue;
@@ -157,9 +170,16 @@ export async function workspaceFiles(root:string, snapshot?:Snapshot) {
   const files=new Map<string,string>(), assets:WorkspaceAsset[]=[];
   const textFiles=new Map(snapshot?.files.map(file=>[file.path,file.content_sha256]));
   for await(const rel of workspacePaths(root)){
-    const input=await safeFile(root,rel), before=await fs.stat(input);
-    const digest=await fileSha256(input);
-    const after=await fs.stat(input);
+    let before, digest, after;
+    try {
+      const input=await safeFile(root,rel);
+      before=await fs.stat(input);
+      digest=await fileSha256(input);
+      after=await fs.stat(input);
+    } catch(error) {
+      if(!textFiles.has(rel)&&isPermissionError(error))continue;
+      throw error;
+    }
     if(before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs||before.ino!==after.ino)throw Error(`采集期间文件变化：${rel}，请重试`);
     files.set(rel,digest);
     if(!snapshot)continue;
@@ -223,7 +243,13 @@ export async function capture(rootPath: string, projectId: string, storage: stri
   const abort = () => { if (signal?.aborted) throw new Error('索引已取消，未发布不完整快照'); };
   async function walk(directory: string, prefix = '') {
     abort();
-    const entries = await sourceDirectoryEntries(directory);
+    let entries;
+    try { entries = await sourceDirectoryEntries(directory); }
+    catch (error) {
+      if (!prefix || !isPermissionError(error)) throw error;
+      excluded.push({path:prefix,reason:'无权限读取目录，已跳过'});
+      return;
+    }
     if(!entries){excluded.push({path:prefix||'.',reason:'CMake/Ninja 生成目录，不进入源码快照'});return;}
     entries.sort((a,b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
@@ -235,10 +261,17 @@ export async function capture(rootPath: string, projectId: string, storage: stri
       if (entry.isDirectory()) { await walk(path.join(directory,entry.name),rel); continue; }
       if (!entry.isFile()) continue;
       relativePath(rel);
-      const input = await safeFile(root,rel);
-      const stat = await fs.stat(input);
-      if (stat.size > 2 * 1024 * 1024) { excluded.push({path:rel,reason:'超过单文件 2 MiB 索引预算'}); continue; }
-      const bytes = await fs.readFile(input);
+      let bytes;
+      try {
+        const input = await safeFile(root,rel);
+        const stat = await fs.stat(input);
+        if (stat.size > 2 * 1024 * 1024) { excluded.push({path:rel,reason:'超过单文件 2 MiB 索引预算'}); continue; }
+        bytes = await fs.readFile(input);
+      } catch (error) {
+        if (!isPermissionError(error)) throw error;
+        excluded.push({path:rel,reason:'无权限读取文件，已跳过'});
+        continue;
+      }
       if (bytes.includes(0)) { excluded.push({path:rel,reason:'二进制或含 NUL，不索引'}); continue; }
       let text: string;
       try { text = decode(bytes); } catch { excluded.push({path:rel,reason:'非 UTF-8，编码待确认'}); continue; }
@@ -255,16 +288,26 @@ export async function capture(rootPath: string, projectId: string, storage: stri
   await walk(root); abort();
   const observed = new Set<string>();
   async function verify(directory: string, prefix = '') {
-    for (const entry of await sourceDirectoryEntries(directory)??[]) {
+    const entries = await sourceDirectoryEntries(directory).catch(error => {
+      if (prefix && isPermissionError(error)) return null;
+      throw error;
+    });
+    for (const entry of entries??[]) {
       abort();
       if (excludedEntry(entry.name) || entry.isSymbolicLink()) continue;
       const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
       if(gitIgnored.isIgnored(rel,entry.isDirectory()))continue;
       if (entry.isDirectory()) { await verify(path.join(directory,entry.name),rel); continue; }
       if (!entry.isFile()) continue;
-      const input = await safeFile(root,rel), stat = await fs.stat(input);
-      if (stat.size > 2*1024*1024) continue;
-      const bytes = await fs.readFile(input);
+      let bytes;
+      try {
+        const input = await safeFile(root,rel);
+        if ((await fs.stat(input)).size > 2*1024*1024) continue;
+        bytes = await fs.readFile(input);
+      } catch (error) {
+        if (isPermissionError(error)) continue;
+        throw error;
+      }
       if (bytes.includes(0)) continue;
       try { decode(bytes); } catch { continue; }
       observed.add(rel);
@@ -296,7 +339,11 @@ export async function freshness(snapshot: Snapshot) {
   const expected=new Map(snapshot.files.map(file=>[file.path,file.content_sha256]));
   const changed=new Set(expected.keys());
   async function walk(directory:string,prefix='') {
-    for(const entry of await sourceDirectoryEntries(directory)??[]){
+    const entries=await sourceDirectoryEntries(directory).catch(error=>{
+      if(prefix&&isPermissionError(error))return null;
+      throw error;
+    });
+    for(const entry of entries??[]){
       if(excludedEntry(entry.name)||entry.isSymbolicLink())continue;
       const rel=prefix?`${prefix}/${entry.name}`:entry.name;
       if(gitIgnored.isIgnored(rel,entry.isDirectory()))continue;
@@ -309,9 +356,16 @@ export async function freshness(snapshot: Snapshot) {
         } catch { /* Keep unavailable files marked as changed. */ }
         continue;
       }
-      const input=await safeFile(snapshot.root_path,rel);
-      if((await fs.stat(input)).size>2*1024*1024)continue;
-      const bytes=await fs.readFile(input);if(bytes.includes(0))continue;
+      let bytes;
+      try {
+        const input=await safeFile(snapshot.root_path,rel);
+        if((await fs.stat(input)).size>2*1024*1024)continue;
+        bytes=await fs.readFile(input);
+      } catch(error) {
+        if(isPermissionError(error))continue;
+        throw error;
+      }
+      if(bytes.includes(0))continue;
       try{decode(bytes);}catch{continue;}
       additions.push(rel);
     }

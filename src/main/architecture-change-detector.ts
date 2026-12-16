@@ -4,7 +4,7 @@ import path from 'node:path';
 import { moduleReferencePaths, normalizeBranchKey, type ArchitectureDocument, type UpdateRunRecord } from '../architecture-workspace';
 import type { Snapshot } from '../shared';
 import { git } from './live-radar-git';
-import { inside, safeFile, sha, workspaceGitDirectory, workspacePaths } from './snapshot';
+import { inside, isPermissionError, safeFile, sha, workspaceGitDirectory, workspacePaths } from './snapshot';
 
 type DetectionSummary = UpdateRunRecord['detection_summary'];
 export type ArchitectureChangedFile = DetectionSummary['changed_files'][number] & { rename_confidence?: 'exact' | 'uncertain' };
@@ -75,9 +75,15 @@ export async function collectInScopeFileHashes(rootPath: string, snapshot?: Snap
   try {
     for await (const file of workspacePaths(rootPath, file => !excluded.test(file), strictGit)) {
       if (!category(file)) continue;
-      const input = await safeFile(rootPath, file);
-      if ((await fs.stat(input)).size > 2 * 1024 * 1024) continue;
-      const bytes = await fs.readFile(input);
+      let bytes;
+      try {
+        const input = await safeFile(rootPath, file);
+        if ((await fs.stat(input)).size > 2 * 1024 * 1024) continue;
+        bytes = await fs.readFile(input);
+      } catch (error) {
+        if (isPermissionError(error)) continue;
+        throw error;
+      }
       if (!bytes.includes(0) && isUtf8(bytes)) entries.push([file, sha(bytes)]);
     }
   } catch (error) {

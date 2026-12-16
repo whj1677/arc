@@ -6,7 +6,7 @@ import path from 'node:path';
 import { finished } from 'node:stream/promises';
 import { promisify } from 'node:util';
 import { locate } from './executables';
-import { generatedMarker, isRelativePath, livePathComponentAllowed, relativePath, safeFile, sourceDirectoryEntries } from './snapshot';
+import { generatedMarker, isPermissionError, isRelativePath, livePathComponentAllowed, relativePath, safeFile, sourceDirectoryEntries } from './snapshot';
 import type { RadarChangedFile } from '../live-radar';
 
 const exec = promisify(execFile);
@@ -162,7 +162,7 @@ export function worktreeDirectories(root: string) {
           const stat = await fs.lstat(full);
           return stat.isDirectory() && !stat.isSymbolicLink() && !!await sourceDirectoryEntries(full);
         } catch (error) {
-          if (missing(error)) return false;
+          if (missing(error) || (dir !== '.' && isPermissionError(error))) return false;
           throw error;
         }
       })();

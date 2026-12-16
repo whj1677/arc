@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { Snapshot } from '../shared';
 import { allowedPath, previewLimit, worktreeStamp, type Change } from './live-radar-git';
-import { decode, excludedEntry, ignoredByGit, safeFile, sha, sourceDirectoryEntries } from './snapshot';
+import { decode, excludedEntry, ignoredByGit, isPermissionError, safeFile, sha, sourceDirectoryEntries } from './snapshot';
 
 function frozenFile(storage: string, snapshot: Snapshot, file: string) {
   const id = snapshot.source_snapshot_id;
@@ -52,7 +52,11 @@ export async function snapshotChanges(root: string, snapshot: Snapshot) {
   // Keep stat identities for unchanged caller previews from this scan as well.
   const unchanged = new Map<string, Change>();
   async function walk(dir: string, prefix: string) {
-    for (const item of await sourceDirectoryEntries(dir) ?? []) {
+    const entries = await sourceDirectoryEntries(dir).catch(error => {
+      if (prefix && isPermissionError(error)) return null;
+      throw error;
+    });
+    for (const item of entries ?? []) {
       if (excludedEntry(item.name) || item.isSymbolicLink()) continue;
       const file = prefix + item.name;
       if (!allowedPath(file) || ignore.isIgnored(file, item.isDirectory())) continue;
@@ -61,15 +65,22 @@ export async function snapshotChanges(root: string, snapshot: Snapshot) {
       if (!item.isFile()) continue;
       const before = remaining.get(file);
       remaining.delete(file);
-      const input = await safeFile(root, file);
-      const stat = await fs.stat(input);
+      let stat, bytes, end;
+      try {
+        const input = await safeFile(root, file);
+        stat = await fs.stat(input);
+        if (before?.bytes === stat.size || (!before && excluded.has(file))) {
+          // A file omitted during capture is newly comparable only if it is now eligible.
+          if (!before && stat.size > 2 * 1024 * 1024) continue;
+          bytes = await fs.readFile(input);
+          end = await fs.stat(input);
+        }
+      } catch (error) {
+        if (!before && isPermissionError(error)) continue;
+        throw error;
+      }
       const change: Change = {path: file, status: before ? 'modified' : 'added', size: stat.size, stamp: worktreeStamp(stat)};
-      if (before?.bytes === stat.size || (!before && excluded.has(file))) {
-        // A binary/oversized file omitted during capture is only newly comparable
-        // if it has since become eligible for the snapshot.
-        if (!before && stat.size > 2 * 1024 * 1024) continue;
-        const bytes = await fs.readFile(input);
-        const end = await fs.stat(input);
+      if (bytes && end) {
         if (stat.size !== end.size || change.stamp !== worktreeStamp(end)) throw Error('扫描期间文件变化，请重试：' + file);
         if (before && sha(bytes) === before.content_sha256) { unchanged.set(file, change); continue; }
         if (!before) {
