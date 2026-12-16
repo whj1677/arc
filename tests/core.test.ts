@@ -435,21 +435,30 @@ test('演示复用工程全貌和已展开的目录功能，锚点可核对且�
   const {service}=await context();t.after(()=>service.store.close());
   const p=await service.loadDemo(),data=service.data();
   assert.ok(p.fictional && p.overview_scenario_id);
-  assert.equal(p.name,'演示 · 配置应答与持久化');
-  assert.equal(data.explanations.length,2);
+  assert.equal(p.name,'演示 · 订单履约与支付回调');
+  assert.equal(data.explanations.length,4);
   assert.ok(data.explanations.every(e=>e.result.provider.provider_id==='demo' && e.result.binding.source_snapshot_id===p.snapshot_id));
-  assert.equal(data.runs.length,2);
+  assert.equal(data.runs.length,4);
   assert.ok(data.runs.every(r=>r.status==='completed' && r.validation?.anchors==='passed'));
   const overview=data.explanations.find(e=>e.scenario_id===p.overview_scenario_id)!;
-  assert.equal(overview.result.architecture?.node_ids.length,4);
-  assert.deepEqual(overview.result.feature_catalog?.groups.flatMap(g=>g.node_ids),['feat-config-ack','feat-storage-drain']);
-  const {ready}=catalogGraphState(data,overview,'feat-config-ack');
-  assert.ok(ready);
-  assert.equal(data.scenarios.find(s=>s.scenario_id===ready.scenario_id)?.kind,'feature_overview');
-  const feature=data.features.find(f=>f.feature_id===ready.result.binding.feature_id);
-  assert.equal(feature?.name,'配置生效与 ACK 应答');
-  assert.deepEqual(feature.discovery,{result_id:overview.result_id,node_id:'feat-config-ack',source_snapshot_id:p.snapshot_id});
-  assert.equal(catalogGraphState(data,overview,'feat-storage-drain').ready,undefined);
+  assert.equal(overview.result.architecture?.node_ids.length,11);
+  assert.deepEqual(overview.result.feature_catalog?.groups.map(g=>g.node_ids),[
+    ['feat-order-checkout','feat-order-query'],['feat-payment-webhook'],['feat-timeout-reconcile'],
+  ]);
+  for(const [node_id,name] of [
+    ['feat-order-checkout','下单与库存预占'],
+    ['feat-payment-webhook','支付异步回调与履约投递'],
+    ['feat-timeout-reconcile','超时订单对账与库存补偿'],
+  ]){
+    const {ready}=catalogGraphState(data,overview,node_id);
+    assert.ok(ready);
+    assert.equal(data.scenarios.find(s=>s.scenario_id===ready.scenario_id)?.kind,'feature_overview');
+    const feature=data.features.find(f=>f.feature_id===ready.result.binding.feature_id);
+    assert.equal(feature?.name,name);
+    assert.deepEqual(feature.discovery,{result_id:overview.result_id,node_id,source_snapshot_id:p.snapshot_id});
+  }
+  assert.equal(catalogGraphState(data,overview,'feat-order-query').ready,undefined);
+  assert.ok(!data.features.some(f=>f.discovery?.node_id==='feat-order-query'));
   assert.equal((await service.loadDemo()).project_id,p.project_id);
   const again=service.data();
   for(const key of ['features','scenarios','explanations','runs'] as const)assert.deepEqual(again[key],data[key]);

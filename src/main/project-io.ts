@@ -17,10 +17,10 @@ export interface ProjectIoHost {
 }
 
 export async function loadDemoProject(host: ProjectIoHost): Promise<Project> {
-  const root = path.join(host.resources, 'examples', 'source-fixture');
+  const root = path.join(host.resources, 'examples', 'showcase-demo');
   const project = await host.openProject(root, true);
   if (!project.overview_scenario_id) {
-    project.name = '演示 · 配置应答与持久化';
+    project.name = '演示 · 订单履约与支付回调';
     host.store.put('project', project.project_id, project);
   }
   const overview = host.overview(project.project_id);
@@ -28,16 +28,18 @@ export async function loadDemoProject(host: ProjectIoHost): Promise<Project> {
   const cached = host.store.latestOverview(project);
   const overviewResultId = cached?.result.binding.source_snapshot_id === project.snapshot_id
     ? cached.result_id
-    : await acceptDemoResult(host, project, overview, 'demo-overview.json');
-  const feature = host.openDiscoveredFeature(project.project_id, overviewResultId, 'feat-config-ack');
-  if (!feature.result_id) await acceptDemoResult(host, project, feature.scenario, 'analysis-result.json');
+    : await acceptDemoResult(host, project, overview, 'overview.json');
+  for (const key of ['order-checkout', 'payment-webhook', 'timeout-reconcile']) {
+    const feature = host.openDiscoveredFeature(project.project_id, overviewResultId, `feat-${key}`);
+    if (!feature.result_id) await acceptDemoResult(host, project, feature.scenario, `feature-${key}.json`);
+  }
   return project;
 }
 
 async function acceptDemoResult(host: ProjectIoHost, project: Project, scenario: Scenario, file: string): Promise<string> {
   let result: AnalysisResult;
   try {
-    result = JSON.parse(await fs.readFile(path.join(host.resources, 'examples', file), 'utf8'));
+    result = JSON.parse(await fs.readFile(path.join(host.resources, 'examples', 'showcase', file), 'utf8'));
   } catch (error) {
     throw new Error(`内置演示结果校验失败：结果校验失败，无法读取 ${file}：${(error as Error).message}`);
   }

@@ -80,15 +80,15 @@ test('project bundle export creates a file and replaces it with the latest proje
 test('loading the built-in demo reports a failed result validation', async t => {
   const { directory, service } = await fixture(t);
   const examples = path.join(directory, 'examples');
-  await fs.mkdir(examples);
-  const root = path.join(examples, 'source-fixture');
-  await fs.cp(path.resolve('examples', 'source-fixture'), root, { recursive: true });
+  await fs.mkdir(path.join(examples, 'showcase'), { recursive: true });
+  const root = path.join(examples, 'showcase-demo');
+  await fs.cp(path.resolve('examples', 'showcase-demo'), root, { recursive: true });
   initSourceRepo(root);
-  const result = JSON.parse(await fs.readFile(path.resolve('examples', 'analysis-result.json'), 'utf8'));
+  const result = JSON.parse(await fs.readFile(path.resolve('examples', 'showcase', 'overview.json'), 'utf8'));
   delete result.summary;
-  await fs.writeFile(path.join(examples, 'analysis-result.json'), JSON.stringify(result));
+  await fs.writeFile(path.join(examples, 'showcase', 'overview.json'), JSON.stringify(result));
 
-  await assert.rejects(loadDemoProject(service), /内置演示结果校验失败：结果校验失败/);
+  await assert.rejects(loadDemoProject(service), /内置演示结果校验失败：结果校验失败：.*summary/);
 });
 
 function architectureDocument(projectId: string, snapshotId: string): ArchitectureDocument {

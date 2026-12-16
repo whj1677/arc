@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { AnalysisResult, SourceEvidence } from '../shared';
 import type { ReviewItem } from '../architecture-workspace';
-import { architectureColumns, architectureMap, moveArchitectureModule } from './architecture-map';
+import { ARCHITECTURE_MIN_SCALE, architectureColumns, architectureMap, moveArchitectureModule } from './architecture-map';
 import { componentContext } from './architecture-context';
 import { CodeModules } from './CodeModules';
 import type { TaskArchitectureOverlay } from './DevelopmentHud';
@@ -76,6 +76,7 @@ function RoleIcon({ kind }: { kind: Node['kind'] }) {
 export function Architecture({ result, editor, projectName, fictional, featureNames, selected, select, inspect, modules, openFile, openEvidence, onReviewResolved, zoom, search, taskOverlay, onZoomableChange }: Props) {
   const root = useRef<HTMLElement>(null);
   const [width, setWidth] = useState(820);
+  const [availableHeight, setAvailableHeight] = useState(0);
   const [exportOpen, setExportOpen] = useState(false);
   const [view, setView] = useState<'layers' | 'relations' | 'code'>('layers');
   useEffect(() => { onZoomableChange?.(view === 'layers'); }, [view, onZoomableChange]);
@@ -118,12 +119,28 @@ export function Architecture({ result, editor, projectName, fictional, featureNa
     [node.node_id, componentContext(node, result, modulesById.get(node.node_id))])), [model.nodes, result, modulesById]);
   const byId = useMemo(() => new Map(model.nodes.map(node => [node.node_id, node])), [model.nodes]);
   useEffect(() => {
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(root.current!);
+    const map = root.current!;
+    const panel = map.closest('.panel-scroll');
+    const observer = new ResizeObserver(entries => {
+      for (const entry of entries) if (entry.target === map) setWidth(entry.contentRect.width);
+      if (panel) {
+        const svg = map.querySelector('.architecture-map-canvas');
+        if (!svg) return;
+        const top = svg.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
+        // Leave the bottom row clear of the floating zoom controls.
+        setAvailableHeight(panel.clientHeight - top - 40);
+      }
+    });
+    observer.observe(map);
+    if (panel) observer.observe(panel);
     return () => observer.disconnect();
   }, []);
 
-  const scale = Math.max(0.78, Math.min(1.15, (width - 4) / model.layoutWidth)) * zoom;
+  const heightRatio = availableHeight / model.height;
+  // Compact diagrams close to viewport height settle at minScale rather than magnifying to 1.15x;
+  // genuinely tall multi-row architectures (> ~1.5x viewport) stay full-width and scroll vertically.
+  const heightScale = availableHeight > 0 && heightRatio >= 0.65 ? heightRatio : Infinity;
+  const scale = Math.max(ARCHITECTURE_MIN_SCALE, Math.min(1.15, (width - 4) / model.layoutWidth, heightScale)) * zoom;
   const isInDiagram = (id: string) => byId.has(id) || model.edges.some(e => edgeSelection(e.edge_id) === id);
   const focusId = hover && isInDiagram(hover) ? hover : isInDiagram(selected) ? selected : '';
   const focusedNode = byId.get(focusId);

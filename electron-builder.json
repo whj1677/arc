@@ -10,9 +10,8 @@
     "!dist/**/*.map",
     "assets/icon.ico",
     "assets/icon.png",
-    "examples/source-fixture/**/*",
-    "examples/demo-overview.json",
-    "examples/analysis-result.json",
+    "examples/showcase-demo/**/*",
+    "examples/showcase/*.json",
     "package.json",
     "!node_modules/**"
   ],

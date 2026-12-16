@@ -60,6 +60,9 @@ async function smokePortable(zip, info) {
     try {
       const errors = [];
       app.context().on('weberror', error => errors.push(error.error().message));
+      app.context().on('console', message => {
+        if (message.type() === 'error') errors.push(message.text());
+      });
       const page = await app.firstWindow();
       page.setDefaultTimeout(15000);
       await page.getByRole('button', { name: '打开本地工程', exact: true }).waitFor();
@@ -71,15 +74,24 @@ async function smokePortable(zip, info) {
       await demo.click();
       const diagram = page.getByRole('group', { name: '系统架构图', exact: true });
       const components = diagram.locator('.architecture-node');
-      await components.nth(3).waitFor();
-      assert.equal(await components.count(), 4, 'Unexpected demo architecture component count');
+      await components.nth(10).waitFor();
+      assert.equal(await components.count(), 11, 'Unexpected demo architecture component count');
+      assert.equal(await diagram.locator('.architecture-layer').count(), 3, 'Unexpected demo layer count');
 
       const navigation = page.getByRole('navigation', { name: '主要导航' });
       await navigation.getByRole('button', { name: '功能走读', exact: true }).click();
-      await page.locator('.capability-card[data-capability-id="feat-config-ack"]').click();
-      await page.getByRole('region', { name: '函数走读', exact: true }).locator('.function-map-node').first().waitFor();
-      assert.deepEqual(await page.locator('.error-banner').allTextContents(), [], 'Demo reported an application error');
-      assert.deepEqual(errors, [], 'Packaged app reported a page error');
+      const functions = page.getByRole('region', { name: '函数走读', exact: true }).locator('.function-map-node');
+      for (const [id, symbol] of [
+        ['feat-order-checkout', 'handleCreateOrderRequest'],
+        ['feat-payment-webhook', 'handlePaymentWebhookRequest'],
+        ['feat-timeout-reconcile', 'runReconcileScheduleTick'],
+      ]) {
+        await page.locator(`.capability-card[data-capability-id="${id}"][data-kind="ready"]`).click();
+        await functions.filter({ hasText: symbol }).waitFor();
+        assert.deepEqual(await page.locator('.error-banner').allTextContents(), [], `Demo reported an error in ${id}`);
+        await page.getByRole('button', { name: '← 返回功能总览', exact: true }).click();
+      }
+      assert.deepEqual(errors, [], 'Packaged app reported a page or console error');
     } finally {
       await app.close();
     }

@@ -13,9 +13,11 @@ const tierNames: Record<Tier, string> = {
 const tierOrder = Object.keys(tierNames) as Tier[];
 const cardWidth = 224, cardHeight = 96, pitch = 248, inset = 16;
 const titleHeight = 32, arcSpace = 22, header = titleHeight + 10 + arcSpace;
+export const ARCHITECTURE_MIN_SCALE = 0.78;
 
 export function architectureColumns(width: number) {
-  return width >= 1200 ? 6 : Math.max(2, Math.min(5, Math.floor((width - inset * 2) / pitch)));
+  const available = (width - 4) / ARCHITECTURE_MIN_SCALE;
+  return Math.max(2, Math.min(6, Math.floor((available - (inset * 2 - (pitch - cardWidth))) / pitch)));
 }
 
 function append<T>(map: Map<string, T[]>, key: string, value: T) {

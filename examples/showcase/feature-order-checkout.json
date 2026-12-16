@@ -1,0 +1,2026 @@
+{
+  "schema_version": "1.0",
+  "fictional": true,
+  "result_id": "result-order-checkout",
+  "binding": {
+    "project_id": "project-showcase",
+    "feature_id": "feat-order-checkout",
+    "scenario_id": "scenario-order-checkout",
+    "question_revision_id": "question-order-checkout",
+    "source_snapshot_id": "snapshot-showcase",
+    "run_id": "run-order-checkout"
+  },
+  "provider": {
+    "provider_id": "demo",
+    "connection_id": "local-demo",
+    "adapter_version": "1.0.0-demo"
+  },
+  "summary": {
+    "text": "首次下单时，系统按客户和幂等键登记请求，预占库存后写入待支付订单，再向支付渠道请求扣款。同一客户用相同幂等键重放已完成的请求时，系统返回首次结果。渠道超时则保留待支付订单，等待回调或对账。",
+    "claim_ids": ["claim-create", "claim-checkout", "claim-claim", "claim-reserve", "claim-insert", "claim-charge", "claim-save"]
+  },
+  "coverage": {
+    "covered_scope": ["下单校验与请求重放", "库存预占与缺货拒单", "扣款受理与超时保留"],
+    "unresolved_scope": ["缺少远端支付实现，无法确定扣款、退避策略和回调周期。"]
+  },
+  "nodes": [
+    {
+      "node_id": "create",
+      "kind": "function",
+      "label": "接收下单请求",
+      "description": "校验下单请求并调用履约编排器。",
+      "inputs": [
+        {
+          "io_id": "create-customerid",
+          "name": "customerId",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "会话中的客户标识",
+          "claim_ids": ["claim-create"],
+          "evidence_ids": ["def-create"]
+        },
+        {
+          "io_id": "create-idempotencykey",
+          "name": "idempotencyKey",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "本次提交的请求键",
+          "claim_ids": ["claim-create"],
+          "evidence_ids": ["def-create"]
+        },
+        {
+          "io_id": "create-body",
+          "name": "body",
+          "availability": "specified",
+          "data_type": "unknown",
+          "value_or_shape": null,
+          "description": "包含商品编号与购买数量的请求体",
+          "claim_ids": ["claim-create"],
+          "evidence_ids": ["def-create"]
+        },
+        {
+          "io_id": "create-gateway",
+          "name": "gateway",
+          "availability": "specified",
+          "data_type": "PaymentGatewayTransport",
+          "value_or_shape": null,
+          "description": "由宿主注入的支付渠道",
+          "claim_ids": ["claim-create"],
+          "evidence_ids": ["def-create"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "create-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "Promise<OrderResponse>",
+          "value_or_shape": null,
+          "description": "HTTP 状态码和下单结果或错误信息",
+          "claim_ids": ["claim-create"],
+          "evidence_ids": ["def-create"]
+        }
+      ],
+      "claim_ids": ["claim-create"],
+      "evidence_ids": ["def-create"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "下单与库存预占",
+        "label": "下单与库存预占",
+        "status": "source_supported",
+        "claim_ids": ["claim-create"],
+        "evidence_ids": ["def-create"]
+      },
+      "function_details": {
+        "symbol": "handleCreateOrderRequest",
+        "signature": "async function handleCreateOrderRequest(customerId: string, idempotencyKey: string, body: unknown, gateway: PaymentGatewayTransport): Promise<OrderResponse>",
+        "definition_evidence_id": "def-create",
+        "parameter_io_ids": ["create-customerid", "create-idempotencykey", "create-body", "create-gateway"],
+        "return_io_ids": ["create-return"]
+      }
+    },
+    {
+      "node_id": "checkout",
+      "kind": "function",
+      "label": "编排下单流程",
+      "description": "按幂等键受理订单，先预占库存并建单，再请求支付。",
+      "inputs": [
+        {
+          "io_id": "checkout-request",
+          "name": "request",
+          "availability": "specified",
+          "data_type": "CheckoutRequest",
+          "value_or_shape": null,
+          "description": "客户、请求键、商品与数量",
+          "claim_ids": ["claim-checkout"],
+          "evidence_ids": ["def-checkout"]
+        },
+        {
+          "io_id": "checkout-gateway",
+          "name": "gateway",
+          "availability": "specified",
+          "data_type": "PaymentGatewayTransport",
+          "value_or_shape": null,
+          "description": "由宿主注入的支付渠道",
+          "claim_ids": ["claim-checkout"],
+          "evidence_ids": ["def-checkout"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "checkout-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "Promise<CheckoutResult>",
+          "value_or_shape": null,
+          "description": "受理结果、缺货、处理中或键冲突",
+          "claim_ids": ["claim-checkout"],
+          "evidence_ids": ["def-checkout"]
+        }
+      ],
+      "claim_ids": ["claim-checkout"],
+      "evidence_ids": ["def-checkout"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "下单与库存预占",
+        "label": "下单与库存预占",
+        "status": "source_supported",
+        "claim_ids": ["claim-checkout"],
+        "evidence_ids": ["def-checkout"]
+      },
+      "function_details": {
+        "symbol": "orchestrateOrderCheckout",
+        "signature": "async function orchestrateOrderCheckout(request: CheckoutRequest, gateway: PaymentGatewayTransport): Promise<CheckoutResult>",
+        "definition_evidence_id": "def-checkout",
+        "parameter_io_ids": ["checkout-request", "checkout-gateway"],
+        "return_io_ids": ["checkout-return"]
+      }
+    },
+    {
+      "node_id": "claim",
+      "kind": "function",
+      "label": "检查幂等键",
+      "description": "按请求内容区分首次提交和幂等重放。",
+      "inputs": [
+        {
+          "io_id": "claim-request",
+          "name": "request",
+          "availability": "specified",
+          "data_type": "CheckoutRequest",
+          "value_or_shape": null,
+          "description": "客户、请求键、商品与数量",
+          "claim_ids": ["claim-claim"],
+          "evidence_ids": ["def-claim"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "claim-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "CheckoutResult | undefined",
+          "value_or_shape": null,
+          "description": "新键返回 undefined，已有键返回缓存结果、处理中或冲突状态",
+          "claim_ids": ["claim-claim"],
+          "evidence_ids": ["def-claim"]
+        }
+      ],
+      "claim_ids": ["claim-claim"],
+      "evidence_ids": ["def-claim"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "下单与库存预占",
+        "label": "下单与库存预占",
+        "status": "source_supported",
+        "claim_ids": ["claim-claim"],
+        "evidence_ids": ["def-claim"]
+      },
+      "function_details": {
+        "symbol": "claimCheckoutIdempotencyKey",
+        "signature": "function claimCheckoutIdempotencyKey(request: CheckoutRequest): CheckoutResult | undefined",
+        "definition_evidence_id": "def-claim",
+        "parameter_io_ids": ["claim-request"],
+        "return_io_ids": ["claim-return"]
+      }
+    },
+    {
+      "node_id": "reserve",
+      "kind": "function",
+      "label": "预占库存",
+      "description": "校验可用库存并登记预占。",
+      "inputs": [
+        {
+          "io_id": "reserve-orderid",
+          "name": "orderId",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "订单唯一编号",
+          "claim_ids": ["claim-reserve"],
+          "evidence_ids": ["def-reserve"]
+        },
+        {
+          "io_id": "reserve-sku",
+          "name": "sku",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "商品编号",
+          "claim_ids": ["claim-reserve"],
+          "evidence_ids": ["def-reserve"]
+        },
+        {
+          "io_id": "reserve-quantity",
+          "name": "quantity",
+          "availability": "specified",
+          "data_type": "number",
+          "value_or_shape": null,
+          "description": "预占数量",
+          "claim_ids": ["claim-reserve"],
+          "evidence_ids": ["def-reserve"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "reserve-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "StockReservation | undefined",
+          "value_or_shape": null,
+          "description": "预占明细，库存不足时返回 undefined",
+          "claim_ids": ["claim-reserve"],
+          "evidence_ids": ["def-reserve"]
+        }
+      ],
+      "claim_ids": ["claim-reserve"],
+      "evidence_ids": ["def-reserve"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "下单与库存预占",
+        "label": "下单与库存预占",
+        "status": "source_supported",
+        "claim_ids": ["claim-reserve"],
+        "evidence_ids": ["def-reserve"]
+      },
+      "function_details": {
+        "symbol": "reserveInventoryStock",
+        "signature": "function reserveInventoryStock(orderId: string, sku: string, quantity: number): StockReservation | undefined",
+        "definition_evidence_id": "def-reserve",
+        "parameter_io_ids": ["reserve-orderid", "reserve-sku", "reserve-quantity"],
+        "return_io_ids": ["reserve-return"]
+      }
+    },
+    {
+      "node_id": "insert",
+      "kind": "function",
+      "label": "创建待支付订单",
+      "description": "保存待支付订单。",
+      "inputs": [
+        {
+          "io_id": "insert-reservation",
+          "name": "reservation",
+          "availability": "specified",
+          "data_type": "StockReservation",
+          "value_or_shape": null,
+          "description": "预占商品、数量与应付金额",
+          "claim_ids": ["claim-insert"],
+          "evidence_ids": ["def-insert"]
+        },
+        {
+          "io_id": "insert-customerid",
+          "name": "customerId",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "会话中的客户标识",
+          "claim_ids": ["claim-insert"],
+          "evidence_ids": ["def-insert"]
+        },
+        {
+          "io_id": "insert-now",
+          "name": "now",
+          "availability": "specified",
+          "data_type": "number",
+          "value_or_shape": null,
+          "description": "当前时间，单位为毫秒",
+          "claim_ids": ["claim-insert"],
+          "evidence_ids": ["def-insert"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "insert-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "OrderRecord",
+          "value_or_shape": null,
+          "description": "含支付期限的订单快照",
+          "claim_ids": ["claim-insert"],
+          "evidence_ids": ["def-insert"]
+        }
+      ],
+      "claim_ids": ["claim-insert"],
+      "evidence_ids": ["def-insert"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "下单与库存预占",
+        "label": "下单与库存预占",
+        "status": "source_supported",
+        "claim_ids": ["claim-insert"],
+        "evidence_ids": ["def-insert"]
+      },
+      "function_details": {
+        "symbol": "insertPendingOrder",
+        "signature": "function insertPendingOrder(reservation: StockReservation, customerId: string, now: number): OrderRecord",
+        "definition_evidence_id": "def-insert",
+        "parameter_io_ids": ["insert-reservation", "insert-customerid", "insert-now"],
+        "return_io_ids": ["insert-return"]
+      }
+    },
+    {
+      "node_id": "charge",
+      "kind": "function",
+      "label": "提交扣款",
+      "description": "向注入的支付渠道发起扣款请求。",
+      "inputs": [
+        {
+          "io_id": "charge-gateway",
+          "name": "gateway",
+          "availability": "specified",
+          "data_type": "PaymentGatewayTransport",
+          "value_or_shape": null,
+          "description": "由宿主注入的支付渠道",
+          "claim_ids": ["claim-charge"],
+          "evidence_ids": ["def-charge"]
+        },
+        {
+          "io_id": "charge-payment",
+          "name": "payment",
+          "availability": "specified",
+          "data_type": "PaymentRequest",
+          "value_or_shape": null,
+          "description": "订单号与应付金额（分）",
+          "claim_ids": ["claim-charge"],
+          "evidence_ids": ["def-charge"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "charge-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "Promise<GatewayChargeResult>",
+          "value_or_shape": null,
+          "description": "渠道受理返回 ACCEPTED，请求失败返回 UNKNOWN",
+          "claim_ids": ["claim-charge"],
+          "evidence_ids": ["def-charge"]
+        }
+      ],
+      "claim_ids": ["claim-charge"],
+      "evidence_ids": ["def-charge"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "下单与库存预占",
+        "label": "下单与库存预占",
+        "status": "source_supported",
+        "claim_ids": ["claim-charge"],
+        "evidence_ids": ["def-charge"]
+      },
+      "function_details": {
+        "symbol": "requestExternalPaymentCharge",
+        "signature": "async function requestExternalPaymentCharge(gateway: PaymentGatewayTransport, payment: PaymentRequest): Promise<GatewayChargeResult>",
+        "definition_evidence_id": "def-charge",
+        "parameter_io_ids": ["charge-gateway", "charge-payment"],
+        "return_io_ids": ["charge-return"]
+      }
+    },
+    {
+      "node_id": "save",
+      "kind": "function",
+      "label": "保存受理结果",
+      "description": "保存同一幂等键的受理结果。",
+      "inputs": [
+        {
+          "io_id": "save-request",
+          "name": "request",
+          "availability": "specified",
+          "data_type": "CheckoutRequest",
+          "value_or_shape": null,
+          "description": "客户、请求键、商品与数量",
+          "claim_ids": ["claim-save"],
+          "evidence_ids": ["def-save"]
+        },
+        {
+          "io_id": "save-result",
+          "name": "result",
+          "availability": "specified",
+          "data_type": "CheckoutResult",
+          "value_or_shape": null,
+          "description": "需要缓存的首次下单结果",
+          "claim_ids": ["claim-save"],
+          "evidence_ids": ["def-save"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "save-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "void",
+          "value_or_shape": null,
+          "description": "无返回值，首次结果已保存",
+          "claim_ids": ["claim-save"],
+          "evidence_ids": ["def-save"]
+        }
+      ],
+      "claim_ids": ["claim-save"],
+      "evidence_ids": ["def-save"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "下单与库存预占",
+        "label": "下单与库存预占",
+        "status": "source_supported",
+        "claim_ids": ["claim-save"],
+        "evidence_ids": ["def-save"]
+      },
+      "function_details": {
+        "symbol": "saveCheckoutIdempotencyResult",
+        "signature": "function saveCheckoutIdempotencyResult(request: CheckoutRequest, result: CheckoutResult): void",
+        "definition_evidence_id": "def-save",
+        "parameter_io_ids": ["save-request", "save-result"],
+        "return_io_ids": ["save-return"]
+      }
+    },
+    {
+      "node_id": "conflict",
+      "kind": "stage",
+      "label": "拒绝复用请求键",
+      "description": "账本返回 key_conflict，终止本次下单。入口返回 HTTP 409，原结果保持不变。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-conflict"],
+      "evidence_ids": ["branch-conflict", "def-claim", "def-checkout", "def-create"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "下单与库存预占",
+        "label": "下单与库存预占",
+        "status": "source_supported",
+        "claim_ids": ["claim-conflict"],
+        "evidence_ids": ["branch-conflict", "def-claim", "def-checkout", "def-create"]
+      }
+    },
+    {
+      "node_id": "sold-out",
+      "kind": "stage",
+      "label": "库存不足，拒绝下单",
+      "description": "编排器保存 out_of_stock，跳过建单和扣款。入口返回 HTTP 422，重放仍得到缺货结果。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-sold-out"],
+      "evidence_ids": ["branch-sold-out", "def-reserve", "def-checkout", "def-save", "def-create"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "下单与库存预占",
+        "label": "下单与库存预占",
+        "status": "source_supported",
+        "claim_ids": ["claim-sold-out"],
+        "evidence_ids": ["branch-sold-out", "def-reserve", "def-checkout", "def-save", "def-create"]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "call-create-checkout",
+      "kind": "execution_boundary",
+      "source_node_id": "create",
+      "target_node_id": "checkout",
+      "label": "交给履约编排",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-create-checkout"],
+      "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+    },
+    {
+      "edge_id": "call-checkout-claim",
+      "kind": "sync_call",
+      "source_node_id": "checkout",
+      "target_node_id": "claim",
+      "label": "检查幂等键",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-checkout-claim"],
+      "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+    },
+    {
+      "edge_id": "call-checkout-reserve",
+      "kind": "sync_call",
+      "source_node_id": "checkout",
+      "target_node_id": "reserve",
+      "label": "预占商品",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-checkout-reserve"],
+      "evidence_ids": ["site-checkout-reserve", "def-reserve", "def-checkout"]
+    },
+    {
+      "edge_id": "call-checkout-insert",
+      "kind": "sync_call",
+      "source_node_id": "checkout",
+      "target_node_id": "insert",
+      "label": "写入待支付订单",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-checkout-insert"],
+      "evidence_ids": ["site-checkout-insert", "def-insert", "def-checkout"]
+    },
+    {
+      "edge_id": "call-checkout-charge",
+      "kind": "execution_boundary",
+      "source_node_id": "checkout",
+      "target_node_id": "charge",
+      "label": "向渠道提交扣款",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-checkout-charge"],
+      "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+    },
+    {
+      "edge_id": "return-checkout-charge",
+      "kind": "return",
+      "source_node_id": "charge",
+      "target_node_id": "checkout",
+      "label": "返回提交扣款结果",
+      "status": "source_supported",
+      "claim_ids": ["claim-return-checkout-charge"],
+      "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+    },
+    {
+      "edge_id": "call-checkout-save-2",
+      "kind": "sync_call",
+      "source_node_id": "checkout",
+      "target_node_id": "save",
+      "label": "缓存下单结果",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-checkout-save-2"],
+      "evidence_ids": ["site-checkout-save-2", "def-save", "def-checkout"]
+    },
+    {
+      "edge_id": "return-create-checkout",
+      "kind": "return",
+      "source_node_id": "checkout",
+      "target_node_id": "create",
+      "label": "返回编排下单流程结果",
+      "status": "source_supported",
+      "claim_ids": ["claim-return-create-checkout"],
+      "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+    },
+    {
+      "edge_id": "return-checkout-claim",
+      "kind": "return",
+      "source_node_id": "claim",
+      "target_node_id": "checkout",
+      "label": "返回检查幂等键结果",
+      "status": "source_supported",
+      "claim_ids": ["claim-return-checkout-claim"],
+      "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"],
+      "related_call_edge_id": "call-checkout-claim"
+    },
+    {
+      "edge_id": "main-checkout",
+      "kind": "control_flow",
+      "source_node_id": "create",
+      "target_node_id": "checkout",
+      "label": "编排下单流程",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-checkout"],
+      "evidence_ids": ["def-create", "site-create-checkout", "def-checkout"],
+      "flow_role": "main",
+      "condition": "客户已登录且参数有效"
+    },
+    {
+      "edge_id": "main-claim",
+      "kind": "control_flow",
+      "source_node_id": "checkout",
+      "target_node_id": "claim",
+      "label": "检查幂等键",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-claim"],
+      "evidence_ids": ["def-checkout", "site-checkout-claim", "def-claim"],
+      "flow_role": "main"
+    },
+    {
+      "edge_id": "main-reserve",
+      "kind": "control_flow",
+      "source_node_id": "claim",
+      "target_node_id": "reserve",
+      "label": "预占库存",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-reserve"],
+      "evidence_ids": ["def-claim", "site-checkout-reserve", "def-reserve", "def-checkout"],
+      "flow_role": "main",
+      "condition": "首次提交"
+    },
+    {
+      "edge_id": "main-insert",
+      "kind": "control_flow",
+      "source_node_id": "reserve",
+      "target_node_id": "insert",
+      "label": "创建待支付订单",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-insert"],
+      "evidence_ids": ["def-reserve", "site-checkout-insert", "def-insert", "def-checkout"],
+      "flow_role": "main",
+      "condition": "库存充足"
+    },
+    {
+      "edge_id": "main-charge",
+      "kind": "control_flow",
+      "source_node_id": "insert",
+      "target_node_id": "charge",
+      "label": "提交扣款",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-charge"],
+      "evidence_ids": ["def-insert", "site-checkout-charge", "def-charge", "def-checkout"],
+      "flow_role": "main"
+    },
+    {
+      "edge_id": "main-save",
+      "kind": "control_flow",
+      "source_node_id": "charge",
+      "target_node_id": "save",
+      "label": "保存受理结果",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-save"],
+      "evidence_ids": ["def-charge", "site-checkout-save-2", "def-save", "def-checkout"],
+      "flow_role": "main"
+    },
+    {
+      "edge_id": "stop-conflict",
+      "kind": "control_flow",
+      "source_node_id": "claim",
+      "target_node_id": "conflict",
+      "label": "拒绝复用请求键",
+      "status": "source_supported",
+      "claim_ids": ["claim-stop-conflict"],
+      "evidence_ids": ["branch-conflict", "def-claim", "def-checkout", "def-create"],
+      "flow_role": "exception",
+      "condition": "商品或数量不同"
+    },
+    {
+      "edge_id": "stop-sold-out",
+      "kind": "control_flow",
+      "source_node_id": "reserve",
+      "target_node_id": "sold-out",
+      "label": "库存不足，拒绝下单",
+      "status": "source_supported",
+      "claim_ids": ["claim-stop-sold-out"],
+      "evidence_ids": ["branch-sold-out", "def-reserve", "def-checkout", "def-save", "def-create"],
+      "flow_role": "exception",
+      "condition": "商品不存在或余量不足"
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "claim-create",
+      "statement": "校验下单请求并调用履约编排器。",
+      "status": "source_supported",
+      "rationale": "可从 handleCreateOrderRequest 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-create"],
+      "targets": {
+        "node_ids": ["create"],
+        "edge_ids": [],
+        "io_ids": ["create-customerid", "create-idempotencykey", "create-body", "create-gateway", "create-return"]
+      }
+    },
+    {
+      "claim_id": "claim-checkout",
+      "statement": "按幂等键受理订单，先预占库存并建单，再请求支付。",
+      "status": "source_supported",
+      "rationale": "可从 orchestrateOrderCheckout 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-checkout"],
+      "targets": {
+        "node_ids": ["checkout"],
+        "edge_ids": [],
+        "io_ids": ["checkout-request", "checkout-gateway", "checkout-return"]
+      }
+    },
+    {
+      "claim_id": "claim-claim",
+      "statement": "按请求内容区分首次提交和幂等重放。",
+      "status": "source_supported",
+      "rationale": "可从 claimCheckoutIdempotencyKey 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-claim"],
+      "targets": {
+        "node_ids": ["claim"],
+        "edge_ids": [],
+        "io_ids": ["claim-request", "claim-return"]
+      }
+    },
+    {
+      "claim_id": "claim-reserve",
+      "statement": "校验可用库存并登记预占。",
+      "status": "source_supported",
+      "rationale": "可从 reserveInventoryStock 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-reserve"],
+      "targets": {
+        "node_ids": ["reserve"],
+        "edge_ids": [],
+        "io_ids": ["reserve-orderid", "reserve-sku", "reserve-quantity", "reserve-return"]
+      }
+    },
+    {
+      "claim_id": "claim-insert",
+      "statement": "保存待支付订单。",
+      "status": "source_supported",
+      "rationale": "可从 insertPendingOrder 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-insert"],
+      "targets": {
+        "node_ids": ["insert"],
+        "edge_ids": [],
+        "io_ids": ["insert-reservation", "insert-customerid", "insert-now", "insert-return"]
+      }
+    },
+    {
+      "claim_id": "claim-charge",
+      "statement": "向注入的支付渠道发起扣款请求。",
+      "status": "source_supported",
+      "rationale": "可从 requestExternalPaymentCharge 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-charge"],
+      "targets": {
+        "node_ids": ["charge"],
+        "edge_ids": [],
+        "io_ids": ["charge-gateway", "charge-payment", "charge-return"]
+      }
+    },
+    {
+      "claim_id": "claim-save",
+      "statement": "保存同一幂等键的受理结果。",
+      "status": "source_supported",
+      "rationale": "可从 saveCheckoutIdempotencyResult 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-save"],
+      "targets": {
+        "node_ids": ["save"],
+        "edge_ids": [],
+        "io_ids": ["save-request", "save-result", "save-return"]
+      }
+    },
+    {
+      "claim_id": "claim-call-create-checkout",
+      "statement": "传入下单请求与支付渠道。",
+      "status": "source_supported",
+      "rationale": "依据 orchestrateOrderCheckout、handleCreateOrderRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"],
+      "targets": {
+        "node_ids": ["create", "checkout"],
+        "edge_ids": ["call-create-checkout"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-checkout-claim",
+      "statement": "按客户和请求键识别首次提交与请求重放。",
+      "status": "source_supported",
+      "rationale": "依据 claimCheckoutIdempotencyKey、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"],
+      "targets": {
+        "node_ids": ["checkout", "claim"],
+        "edge_ids": ["call-checkout-claim"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-checkout-reserve",
+      "statement": "用新订单号按请求中的商品和数量预占库存。",
+      "status": "source_supported",
+      "rationale": "依据 reserveInventoryStock、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-reserve", "def-reserve", "def-checkout"],
+      "targets": {
+        "node_ids": ["checkout", "reserve"],
+        "edge_ids": ["call-checkout-reserve"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-checkout-insert",
+      "statement": "保存预占明细、客户和当前时间。",
+      "status": "source_supported",
+      "rationale": "依据 insertPendingOrder、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-insert", "def-insert", "def-checkout"],
+      "targets": {
+        "node_ids": ["checkout", "insert"],
+        "edge_ids": ["call-checkout-insert"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-checkout-charge",
+      "statement": "按订单号和订单总价发起扣款请求。",
+      "status": "source_supported",
+      "rationale": "依据 requestExternalPaymentCharge、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"],
+      "targets": {
+        "node_ids": ["checkout", "charge"],
+        "edge_ids": ["call-checkout-charge"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-return-checkout-charge",
+      "statement": "渠道受理返回 ACCEPTED，请求失败返回 UNKNOWN",
+      "status": "source_supported",
+      "rationale": "依据 requestExternalPaymentCharge、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"],
+      "targets": {
+        "node_ids": ["charge", "checkout"],
+        "edge_ids": ["return-checkout-charge"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-checkout-save-2",
+      "statement": "把首次结果写回该客户的请求键。",
+      "status": "source_supported",
+      "rationale": "依据 saveCheckoutIdempotencyResult、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-save-2", "def-save", "def-checkout"],
+      "targets": {
+        "node_ids": ["checkout", "save"],
+        "edge_ids": ["call-checkout-save-2"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-return-create-checkout",
+      "statement": "受理结果、缺货、处理中或键冲突",
+      "status": "source_supported",
+      "rationale": "依据 orchestrateOrderCheckout、handleCreateOrderRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"],
+      "targets": {
+        "node_ids": ["checkout", "create"],
+        "edge_ids": ["return-create-checkout"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-return-checkout-claim",
+      "statement": "新键返回 undefined，已有键返回缓存结果、处理中或冲突状态",
+      "status": "source_supported",
+      "rationale": "依据 claimCheckoutIdempotencyKey、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"],
+      "targets": {
+        "node_ids": ["claim", "checkout"],
+        "edge_ids": ["return-checkout-claim"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-checkout",
+      "statement": "接收下单请求后，传入下单请求与支付渠道。",
+      "status": "source_supported",
+      "rationale": "依据 handleCreateOrderRequest、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-create", "site-create-checkout", "def-checkout"],
+      "targets": {
+        "node_ids": ["create", "checkout"],
+        "edge_ids": ["main-checkout"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-claim",
+      "statement": "编排下单流程后，按客户和请求键查找账本。",
+      "status": "source_supported",
+      "rationale": "依据 orchestrateOrderCheckout、claimCheckoutIdempotencyKey 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-checkout", "site-checkout-claim", "def-claim"],
+      "targets": {
+        "node_ids": ["checkout", "claim"],
+        "edge_ids": ["main-claim"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-reserve",
+      "statement": "检查幂等键后，用新订单号按请求中的商品和数量预占库存。",
+      "status": "source_supported",
+      "rationale": "依据 claimCheckoutIdempotencyKey、reserveInventoryStock、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-claim", "site-checkout-reserve", "def-reserve", "def-checkout"],
+      "targets": {
+        "node_ids": ["claim", "reserve"],
+        "edge_ids": ["main-reserve"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-insert",
+      "statement": "预占库存后，保存预占明细、客户和当前时间。",
+      "status": "source_supported",
+      "rationale": "依据 reserveInventoryStock、insertPendingOrder、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-reserve", "site-checkout-insert", "def-insert", "def-checkout"],
+      "targets": {
+        "node_ids": ["reserve", "insert"],
+        "edge_ids": ["main-insert"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-charge",
+      "statement": "创建待支付订单后，按订单号和订单总价发起扣款请求。",
+      "status": "source_supported",
+      "rationale": "依据 insertPendingOrder、requestExternalPaymentCharge、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-insert", "site-checkout-charge", "def-charge", "def-checkout"],
+      "targets": {
+        "node_ids": ["insert", "charge"],
+        "edge_ids": ["main-charge"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-save",
+      "statement": "提交扣款后，把首次结果写回该客户的请求键。",
+      "status": "source_supported",
+      "rationale": "依据 requestExternalPaymentCharge、saveCheckoutIdempotencyResult、orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-charge", "site-checkout-save-2", "def-save", "def-checkout"],
+      "targets": {
+        "node_ids": ["charge", "save"],
+        "edge_ids": ["main-save"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-conflict",
+      "statement": "账本返回 key_conflict，终止本次下单。入口返回 HTTP 409，原结果保持不变。",
+      "status": "source_supported",
+      "rationale": "可从 claimCheckoutIdempotencyKey、orchestrateOrderCheckout、handleCreateOrderRequest 核对。",
+      "limitations": [],
+      "evidence_ids": ["branch-conflict", "def-claim", "def-checkout", "def-create"],
+      "targets": {
+        "node_ids": ["conflict"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-stop-conflict",
+      "statement": "商品或数量不同时，账本返回 key_conflict，终止本次下单。入口返回 HTTP 409，原结果保持不变。",
+      "status": "source_supported",
+      "rationale": "依据 claimCheckoutIdempotencyKey、orchestrateOrderCheckout、handleCreateOrderRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["branch-conflict", "def-claim", "def-checkout", "def-create"],
+      "targets": {
+        "node_ids": ["claim", "conflict"],
+        "edge_ids": ["stop-conflict"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-sold-out",
+      "statement": "编排器保存 out_of_stock，跳过建单和扣款。入口返回 HTTP 422，重放仍得到缺货结果。",
+      "status": "source_supported",
+      "rationale": "可从 orchestrateOrderCheckout、reserveInventoryStock、saveCheckoutIdempotencyResult、handleCreateOrderRequest 核对。",
+      "limitations": [],
+      "evidence_ids": ["branch-sold-out", "def-reserve", "def-checkout", "def-save", "def-create"],
+      "targets": {
+        "node_ids": ["sold-out"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-stop-sold-out",
+      "statement": "商品不存在或余量不足时，编排器保存 out_of_stock，跳过建单和扣款。入口返回 HTTP 422，重放仍得到缺货结果。",
+      "status": "source_supported",
+      "rationale": "依据 orchestrateOrderCheckout、reserveInventoryStock、saveCheckoutIdempotencyResult、handleCreateOrderRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["branch-sold-out", "def-reserve", "def-checkout", "def-save", "def-create"],
+      "targets": {
+        "node_ids": ["reserve", "sold-out"],
+        "edge_ids": ["stop-sold-out"],
+        "io_ids": []
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "def-create",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/orders/order-routes.ts",
+      "line_start": 12,
+      "line_end": 52,
+      "content_sha256": "a3aebaf65c2459acbdec7fc9f7c477996bc1fe634c00147da383db3680d60c2c",
+      "role": "definition",
+      "symbol_id": "handleCreateOrderRequest",
+      "note": "校验下单请求并调用履约编排器"
+    },
+    {
+      "evidence_id": "def-checkout",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 12,
+      "line_end": 38,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "definition",
+      "symbol_id": "orchestrateOrderCheckout",
+      "note": "按幂等键受理订单，先预占库存并建单，再请求支付"
+    },
+    {
+      "evidence_id": "def-claim",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/idempotency/idempotency-ledger.ts",
+      "line_start": 18,
+      "line_end": 35,
+      "content_sha256": "a557f81636108571813fd768e979c5e607089ca0bf2ea0ddb31ee01197c12271",
+      "role": "definition",
+      "symbol_id": "claimCheckoutIdempotencyKey",
+      "note": "按请求内容区分首次提交和幂等重放"
+    },
+    {
+      "evidence_id": "def-reserve",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/inventory/inventory-service.ts",
+      "line_start": 11,
+      "line_end": 36,
+      "content_sha256": "d4fd2fa3571672f0cc5cbccd111eb986c3ba1f994ce32f6e7588071bfdaa4c98",
+      "role": "definition",
+      "symbol_id": "reserveInventoryStock",
+      "note": "校验可用库存并登记预占"
+    },
+    {
+      "evidence_id": "def-insert",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/orders/order-store.ts",
+      "line_start": 6,
+      "line_end": 25,
+      "content_sha256": "4dc0adab0bc171c1e3a7f16c22759cdcc144b42cf50bccf5b73e9cccfaa43465",
+      "role": "definition",
+      "symbol_id": "insertPendingOrder",
+      "note": "保存待支付订单"
+    },
+    {
+      "evidence_id": "def-charge",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/payment/payment-client.ts",
+      "line_start": 4,
+      "line_end": 15,
+      "content_sha256": "d8ea05f3e76ca7214c8ceedfced989c225edff485a146c5aed8ec2c5fcbb6eb6",
+      "role": "definition",
+      "symbol_id": "requestExternalPaymentCharge",
+      "note": "向注入的支付渠道发起扣款请求"
+    },
+    {
+      "evidence_id": "def-save",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/idempotency/idempotency-ledger.ts",
+      "line_start": 37,
+      "line_end": 45,
+      "content_sha256": "a557f81636108571813fd768e979c5e607089ca0bf2ea0ddb31ee01197c12271",
+      "role": "definition",
+      "symbol_id": "saveCheckoutIdempotencyResult",
+      "note": "保存同一幂等键的受理结果"
+    },
+    {
+      "evidence_id": "site-create-checkout",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/orders/order-routes.ts",
+      "line_start": 42,
+      "line_end": 42,
+      "content_sha256": "a3aebaf65c2459acbdec7fc9f7c477996bc1fe634c00147da383db3680d60c2c",
+      "role": "callsite",
+      "symbol_id": "orchestrateOrderCheckout",
+      "note": "按幂等键受理订单，先预占库存并建单，再请求支付"
+    },
+    {
+      "evidence_id": "site-checkout-claim",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 16,
+      "line_end": 16,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "claimCheckoutIdempotencyKey",
+      "note": "按请求内容区分首次提交和幂等重放"
+    },
+    {
+      "evidence_id": "site-checkout-reserve",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 20,
+      "line_end": 20,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "reserveInventoryStock",
+      "note": "校验可用库存并登记预占"
+    },
+    {
+      "evidence_id": "site-checkout-insert",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 28,
+      "line_end": 28,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "insertPendingOrder",
+      "note": "保存待支付订单"
+    },
+    {
+      "evidence_id": "site-checkout-charge",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 29,
+      "line_end": 32,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "requestExternalPaymentCharge",
+      "note": "向注入的支付渠道发起扣款请求"
+    },
+    {
+      "evidence_id": "site-checkout-save-2",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 36,
+      "line_end": 36,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "saveCheckoutIdempotencyResult",
+      "note": "保存同一幂等键的受理结果"
+    },
+    {
+      "evidence_id": "branch-conflict",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/idempotency/idempotency-ledger.ts",
+      "line_start": 27,
+      "line_end": 29,
+      "content_sha256": "a557f81636108571813fd768e979c5e607089ca0bf2ea0ddb31ee01197c12271",
+      "role": "context",
+      "symbol_id": "claimCheckoutIdempotencyKey",
+      "note": "商品或数量不同时，账本返回 key_conflict，终止本次下单。"
+    },
+    {
+      "evidence_id": "branch-sold-out",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 21,
+      "line_end": 25,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "context",
+      "symbol_id": "orchestrateOrderCheckout",
+      "note": "商品不存在或余量不足时，编排器保存 out_of_stock，跳过建单和扣款。"
+    },
+    {
+      "evidence_id": "def-port",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/payment/gateway-port.ts",
+      "line_start": 5,
+      "line_end": 8,
+      "content_sha256": "250a05ad7c9987ba167402230e209f480c2efa305b00131e7640a3395941e127",
+      "role": "declaration",
+      "symbol_id": "PaymentGatewayTransport",
+      "note": "声明支付请求和状态查询的外部契约"
+    }
+  ],
+  "gaps": [
+    {
+      "gap_id": "gap-gateway",
+      "kind": "missing_implementation",
+      "question": "远端怎样扣款和重试，何时发送回调？",
+      "reason": "PaymentGatewayTransport 只定义请求和查询契约。",
+      "impact": "缺少远端支付实现，无法确定扣款、退避策略和回调周期。",
+      "suggested_action": "核对渠道实现与通知协议。",
+      "related_node_ids": ["charge"],
+      "claim_ids": ["claim-charge"],
+      "evidence_ids": ["def-port", "def-charge"]
+    }
+  ],
+  "function_walkthroughs": [
+    {
+      "id": "order",
+      "label": "正常下单",
+      "trigger": "客户首次提交商品编号、购买数量和幂等键。",
+      "entry_node_id": "create",
+      "boundary": "HTTP 202 只表示请求已受理，到账需要回调或反查确认。",
+      "evidence_ids": ["def-create", "site-create-checkout", "def-checkout", "site-checkout-claim", "def-claim", "site-checkout-reserve", "def-reserve", "site-checkout-insert", "def-insert", "site-checkout-charge", "def-charge", "site-checkout-save-2", "def-save"],
+      "steps": [
+        {
+          "id": "order.1",
+          "kind": "entry",
+          "from_node_id": null,
+          "to_node_id": "create",
+          "text": "提交订单",
+          "input": "读取客户身份、请求键、商品和数量。",
+          "output": "通过校验后组装下单请求。",
+          "condition": "",
+          "evidence_ids": ["def-create"]
+        },
+        {
+          "id": "order.2",
+          "kind": "dispatch",
+          "from_node_id": "create",
+          "to_node_id": "checkout",
+          "text": "交给履约编排",
+          "input": "传入下单请求与支付渠道。",
+          "output": "先检查这次购买是否已受理。",
+          "condition": "客户已登录且参数有效",
+          "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+        },
+        {
+          "id": "order.3",
+          "kind": "call",
+          "from_node_id": "checkout",
+          "to_node_id": "claim",
+          "text": "占用请求键",
+          "input": "按客户和请求键查找账本。",
+          "output": "首次登记商品与数量，返回 undefined。",
+          "condition": "",
+          "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+        },
+        {
+          "id": "order.4",
+          "kind": "call",
+          "from_node_id": "checkout",
+          "to_node_id": "reserve",
+          "text": "预占商品",
+          "input": "用新订单号按请求中的商品和数量预占库存。",
+          "output": "扣减对应的可售数量，按服务端单价和购买数量计算订单总价。",
+          "condition": "首次提交",
+          "evidence_ids": ["site-checkout-reserve", "def-reserve", "def-checkout"]
+        },
+        {
+          "id": "order.5",
+          "kind": "call",
+          "from_node_id": "checkout",
+          "to_node_id": "insert",
+          "text": "写入待支付订单",
+          "input": "保存预占明细、客户和当前时间。",
+          "output": "订单进入 PAYMENT_PENDING，支付期限为 15 分钟。",
+          "condition": "库存充足",
+          "evidence_ids": ["site-checkout-insert", "def-insert", "def-checkout"]
+        },
+        {
+          "id": "order.6",
+          "kind": "dispatch",
+          "from_node_id": "checkout",
+          "to_node_id": "charge",
+          "text": "向渠道提交扣款",
+          "input": "按订单号和订单总价发起扣款请求。",
+          "output": "等待渠道受理或返回请求错误。",
+          "condition": "",
+          "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+        },
+        {
+          "id": "order.7",
+          "kind": "return",
+          "from_node_id": "charge",
+          "to_node_id": "checkout",
+          "text": "渠道受理",
+          "input": "渠道提交请求正常完成。",
+          "output": "适配器返回 ACCEPTED。",
+          "condition": "",
+          "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+        },
+        {
+          "id": "order.8",
+          "kind": "work",
+          "from_node_id": "checkout",
+          "to_node_id": "checkout",
+          "text": "组装受理结果",
+          "input": "将订单号与渠道返回值写入结果。",
+          "output": "下单结果为 accepted。",
+          "condition": "",
+          "evidence_ids": ["def-checkout"]
+        },
+        {
+          "id": "order.9",
+          "kind": "call",
+          "from_node_id": "checkout",
+          "to_node_id": "save",
+          "text": "缓存下单结果",
+          "input": "把首次结果写回该客户的请求键。",
+          "output": "后续重放可复用订单号。",
+          "condition": "",
+          "evidence_ids": ["site-checkout-save-2", "def-save", "def-checkout"]
+        },
+        {
+          "id": "order.10",
+          "kind": "return",
+          "from_node_id": "checkout",
+          "to_node_id": "create",
+          "text": "返回订单号",
+          "input": "将受理结果交回订单入口。",
+          "output": "客户收到 HTTP 202，可凭订单号查询进度。",
+          "condition": "",
+          "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+        }
+      ]
+    },
+    {
+      "id": "replay",
+      "label": "幂等重放",
+      "trigger": "客户用相同请求键重试已完成的下单。",
+      "entry_node_id": "create",
+      "boundary": "本次请求不会再次预占、建单或发起扣款。",
+      "evidence_ids": ["def-create", "site-create-checkout", "def-checkout", "site-checkout-claim", "def-claim"],
+      "steps": [
+        {
+          "id": "replay.1",
+          "kind": "entry",
+          "from_node_id": null,
+          "to_node_id": "create",
+          "text": "提交订单",
+          "input": "读取客户身份、请求键、商品和数量。",
+          "output": "通过校验后组装下单请求。",
+          "condition": "",
+          "evidence_ids": ["def-create"]
+        },
+        {
+          "id": "replay.2",
+          "kind": "dispatch",
+          "from_node_id": "create",
+          "to_node_id": "checkout",
+          "text": "交给履约编排",
+          "input": "传入下单请求与支付渠道。",
+          "output": "先检查这次购买是否已受理。",
+          "condition": "客户已登录且参数有效",
+          "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+        },
+        {
+          "id": "replay.3",
+          "kind": "call",
+          "from_node_id": "checkout",
+          "to_node_id": "claim",
+          "text": "查找历史结果",
+          "input": "核对请求键下保存的商品与数量。",
+          "output": "命中相同购买请求。",
+          "condition": "",
+          "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+        },
+        {
+          "id": "replay.4",
+          "kind": "return",
+          "from_node_id": "claim",
+          "to_node_id": "checkout",
+          "text": "取回首次结果",
+          "input": "读取账本中已保存的结果副本。",
+          "output": "沿用首次受理时的订单号。",
+          "condition": "请求内容相同且已完成",
+          "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+        },
+        {
+          "id": "replay.5",
+          "kind": "work",
+          "from_node_id": "checkout",
+          "to_node_id": "checkout",
+          "text": "跳过新建订单",
+          "input": "检测到已有结果，立即结束编排。",
+          "output": "库存和支付渠道均不再调用。",
+          "condition": "",
+          "evidence_ids": ["def-checkout"]
+        },
+        {
+          "id": "replay.6",
+          "kind": "return",
+          "from_node_id": "checkout",
+          "to_node_id": "create",
+          "text": "重放受理响应",
+          "input": "返回首次受理结果。",
+          "output": "客户收到 HTTP 202 和原订单号。",
+          "condition": "",
+          "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+        }
+      ]
+    },
+    {
+      "id": "timeout",
+      "label": "扣款请求超时",
+      "trigger": "下单后渠道请求超时。",
+      "entry_node_id": "create",
+      "boundary": "远端可能已经受理，后续以支付回调或超时对账为准。",
+      "evidence_ids": ["def-create", "site-create-checkout", "def-checkout", "site-checkout-claim", "def-claim", "site-checkout-reserve", "def-reserve", "site-checkout-insert", "def-insert", "site-checkout-charge", "def-charge", "site-checkout-save-2", "def-save"],
+      "steps": [
+        {
+          "id": "timeout.1",
+          "kind": "entry",
+          "from_node_id": null,
+          "to_node_id": "create",
+          "text": "提交订单",
+          "input": "读取客户身份、请求键、商品和数量。",
+          "output": "通过校验后组装下单请求。",
+          "condition": "",
+          "evidence_ids": ["def-create"]
+        },
+        {
+          "id": "timeout.2",
+          "kind": "dispatch",
+          "from_node_id": "create",
+          "to_node_id": "checkout",
+          "text": "交给履约编排",
+          "input": "传入下单请求与支付渠道。",
+          "output": "先检查这次购买是否已受理。",
+          "condition": "客户已登录且参数有效",
+          "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+        },
+        {
+          "id": "timeout.3",
+          "kind": "call",
+          "from_node_id": "checkout",
+          "to_node_id": "claim",
+          "text": "占用请求键",
+          "input": "按客户和请求键查找账本。",
+          "output": "首次登记商品与数量，返回 undefined。",
+          "condition": "",
+          "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+        },
+        {
+          "id": "timeout.4",
+          "kind": "call",
+          "from_node_id": "checkout",
+          "to_node_id": "reserve",
+          "text": "预占商品",
+          "input": "用新订单号按请求中的商品和数量预占库存。",
+          "output": "扣减对应的可售数量，按服务端单价和购买数量计算订单总价。",
+          "condition": "首次提交",
+          "evidence_ids": ["site-checkout-reserve", "def-reserve", "def-checkout"]
+        },
+        {
+          "id": "timeout.5",
+          "kind": "call",
+          "from_node_id": "checkout",
+          "to_node_id": "insert",
+          "text": "写入待支付订单",
+          "input": "保存预占明细、客户和当前时间。",
+          "output": "订单进入 PAYMENT_PENDING，支付期限为 15 分钟。",
+          "condition": "库存充足",
+          "evidence_ids": ["site-checkout-insert", "def-insert", "def-checkout"]
+        },
+        {
+          "id": "timeout.6",
+          "kind": "dispatch",
+          "from_node_id": "checkout",
+          "to_node_id": "charge",
+          "text": "向渠道提交扣款",
+          "input": "按订单号和订单总价发起扣款请求。",
+          "output": "等待渠道受理或返回请求错误。",
+          "condition": "",
+          "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+        },
+        {
+          "id": "timeout.7",
+          "kind": "return",
+          "from_node_id": "charge",
+          "to_node_id": "checkout",
+          "text": "标记结果未知",
+          "input": "适配器捕获提交异常。",
+          "output": "返回 UNKNOWN，保留待支付订单与库存预占。",
+          "condition": "渠道请求超时",
+          "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+        },
+        {
+          "id": "timeout.8",
+          "kind": "work",
+          "from_node_id": "checkout",
+          "to_node_id": "checkout",
+          "text": "组装受理结果",
+          "input": "将订单号与渠道返回值写入结果。",
+          "output": "下单结果为 accepted。",
+          "condition": "",
+          "evidence_ids": ["def-checkout"]
+        },
+        {
+          "id": "timeout.9",
+          "kind": "call",
+          "from_node_id": "checkout",
+          "to_node_id": "save",
+          "text": "缓存下单结果",
+          "input": "把首次结果写回该客户的请求键。",
+          "output": "后续重放可复用订单号。",
+          "condition": "",
+          "evidence_ids": ["site-checkout-save-2", "def-save", "def-checkout"]
+        },
+        {
+          "id": "timeout.10",
+          "kind": "return",
+          "from_node_id": "checkout",
+          "to_node_id": "create",
+          "text": "返回订单号",
+          "input": "将受理结果交回订单入口。",
+          "output": "客户收到 HTTP 202，可凭订单号查询进度。",
+          "condition": "",
+          "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+        }
+      ]
+    }
+  ],
+  "reading_guide": {
+    "steps": [
+      {
+        "id": "order.1",
+        "title": "提交订单",
+        "actor": "订单入口",
+        "text": "读取客户身份、请求键、商品和数量。",
+        "outcome": "通过校验后组装下单请求。",
+        "detail": "",
+        "node_ids": ["create"],
+        "evidence_ids": ["def-create"]
+      },
+      {
+        "id": "order.2",
+        "title": "交给履约编排",
+        "actor": "履约编排",
+        "text": "传入下单请求与支付渠道。",
+        "outcome": "先检查这次购买是否已受理。",
+        "detail": "客户已登录且参数有效",
+        "node_ids": ["checkout"],
+        "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+      },
+      {
+        "id": "order.3",
+        "title": "占用请求键",
+        "actor": "幂等账本",
+        "text": "按客户和请求键查找账本。",
+        "outcome": "首次登记商品与数量，返回 undefined。",
+        "detail": "",
+        "node_ids": ["claim"],
+        "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+      },
+      {
+        "id": "order.4",
+        "title": "预占商品",
+        "actor": "库存服务",
+        "text": "用新订单号按请求中的商品和数量预占库存。",
+        "outcome": "扣减对应的可售数量，按服务端单价和购买数量计算订单总价。",
+        "detail": "首次提交",
+        "node_ids": ["reserve"],
+        "evidence_ids": ["site-checkout-reserve", "def-reserve", "def-checkout"]
+      },
+      {
+        "id": "order.5",
+        "title": "写入待支付订单",
+        "actor": "订单存储",
+        "text": "保存预占明细、客户和当前时间。",
+        "outcome": "订单进入 PAYMENT_PENDING，支付期限为 15 分钟。",
+        "detail": "库存充足",
+        "node_ids": ["insert"],
+        "evidence_ids": ["site-checkout-insert", "def-insert", "def-checkout"]
+      },
+      {
+        "id": "order.6",
+        "title": "向渠道提交扣款",
+        "actor": "支付适配器",
+        "text": "按订单号和订单总价发起扣款请求。",
+        "outcome": "等待渠道受理或返回请求错误。",
+        "detail": "",
+        "node_ids": ["charge"],
+        "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+      },
+      {
+        "id": "order.7",
+        "title": "渠道受理",
+        "actor": "履约编排",
+        "text": "渠道提交请求正常完成。",
+        "outcome": "适配器返回 ACCEPTED。",
+        "detail": "",
+        "node_ids": ["checkout"],
+        "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+      },
+      {
+        "id": "order.8",
+        "title": "组装受理结果",
+        "actor": "履约编排",
+        "text": "将订单号与渠道返回值写入结果。",
+        "outcome": "下单结果为 accepted。",
+        "detail": "",
+        "node_ids": ["checkout"],
+        "evidence_ids": ["def-checkout"]
+      },
+      {
+        "id": "order.9",
+        "title": "缓存下单结果",
+        "actor": "幂等账本",
+        "text": "把首次结果写回该客户的请求键。",
+        "outcome": "后续重放可复用订单号。",
+        "detail": "",
+        "node_ids": ["save"],
+        "evidence_ids": ["site-checkout-save-2", "def-save", "def-checkout"]
+      },
+      {
+        "id": "order.10",
+        "title": "返回订单号",
+        "actor": "订单入口",
+        "text": "将受理结果交回订单入口。",
+        "outcome": "客户收到 HTTP 202，可凭订单号查询进度。",
+        "detail": "",
+        "node_ids": ["create"],
+        "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+      },
+      {
+        "id": "replay.1",
+        "title": "重放 · 提交订单",
+        "actor": "订单入口",
+        "text": "读取客户身份、请求键、商品和数量。",
+        "outcome": "通过校验后组装下单请求。",
+        "detail": "",
+        "node_ids": ["create"],
+        "evidence_ids": ["def-create"]
+      },
+      {
+        "id": "replay.2",
+        "title": "重放 · 交给履约编排",
+        "actor": "履约编排",
+        "text": "传入下单请求与支付渠道。",
+        "outcome": "先检查这次购买是否已受理。",
+        "detail": "客户已登录且参数有效",
+        "node_ids": ["checkout"],
+        "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+      },
+      {
+        "id": "replay.3",
+        "title": "查找历史结果",
+        "actor": "幂等账本",
+        "text": "核对请求键下保存的商品与数量。",
+        "outcome": "命中相同购买请求。",
+        "detail": "",
+        "node_ids": ["claim"],
+        "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+      },
+      {
+        "id": "replay.4",
+        "title": "取回首次结果",
+        "actor": "履约编排",
+        "text": "读取账本中已保存的结果副本。",
+        "outcome": "沿用首次受理时的订单号。",
+        "detail": "请求内容相同且已完成",
+        "node_ids": ["checkout"],
+        "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+      },
+      {
+        "id": "replay.5",
+        "title": "跳过新建订单",
+        "actor": "履约编排",
+        "text": "检测到已有结果，立即结束编排。",
+        "outcome": "库存和支付渠道均不再调用。",
+        "detail": "",
+        "node_ids": ["checkout"],
+        "evidence_ids": ["def-checkout"]
+      },
+      {
+        "id": "replay.6",
+        "title": "重放受理响应",
+        "actor": "订单入口",
+        "text": "返回首次受理结果。",
+        "outcome": "客户收到 HTTP 202 和原订单号。",
+        "detail": "",
+        "node_ids": ["create"],
+        "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+      },
+      {
+        "id": "timeout.1",
+        "title": "超时 · 提交订单",
+        "actor": "订单入口",
+        "text": "读取客户身份、请求键、商品和数量。",
+        "outcome": "通过校验后组装下单请求。",
+        "detail": "",
+        "node_ids": ["create"],
+        "evidence_ids": ["def-create"]
+      },
+      {
+        "id": "timeout.2",
+        "title": "超时 · 交给履约编排",
+        "actor": "履约编排",
+        "text": "传入下单请求与支付渠道。",
+        "outcome": "先检查这次购买是否已受理。",
+        "detail": "客户已登录且参数有效",
+        "node_ids": ["checkout"],
+        "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+      },
+      {
+        "id": "timeout.3",
+        "title": "超时 · 占用请求键",
+        "actor": "幂等账本",
+        "text": "按客户和请求键查找账本。",
+        "outcome": "首次登记商品与数量，返回 undefined。",
+        "detail": "",
+        "node_ids": ["claim"],
+        "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+      },
+      {
+        "id": "timeout.4",
+        "title": "超时 · 预占商品",
+        "actor": "库存服务",
+        "text": "用新订单号按请求中的商品和数量预占库存。",
+        "outcome": "扣减对应的可售数量，按服务端单价和购买数量计算订单总价。",
+        "detail": "首次提交",
+        "node_ids": ["reserve"],
+        "evidence_ids": ["site-checkout-reserve", "def-reserve", "def-checkout"]
+      },
+      {
+        "id": "timeout.5",
+        "title": "超时 · 写入待支付订单",
+        "actor": "订单存储",
+        "text": "保存预占明细、客户和当前时间。",
+        "outcome": "订单进入 PAYMENT_PENDING，支付期限为 15 分钟。",
+        "detail": "库存充足",
+        "node_ids": ["insert"],
+        "evidence_ids": ["site-checkout-insert", "def-insert", "def-checkout"]
+      },
+      {
+        "id": "timeout.6",
+        "title": "超时 · 向渠道提交扣款",
+        "actor": "支付适配器",
+        "text": "按订单号和订单总价发起扣款请求。",
+        "outcome": "等待渠道受理或返回请求错误。",
+        "detail": "",
+        "node_ids": ["charge"],
+        "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+      },
+      {
+        "id": "timeout.7",
+        "title": "标记结果未知",
+        "actor": "履约编排",
+        "text": "适配器捕获提交异常。",
+        "outcome": "返回 UNKNOWN，保留待支付订单与库存预占。",
+        "detail": "渠道请求超时",
+        "node_ids": ["checkout"],
+        "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+      },
+      {
+        "id": "timeout.8",
+        "title": "超时 · 组装受理结果",
+        "actor": "履约编排",
+        "text": "将订单号与渠道返回值写入结果。",
+        "outcome": "下单结果为 accepted。",
+        "detail": "",
+        "node_ids": ["checkout"],
+        "evidence_ids": ["def-checkout"]
+      },
+      {
+        "id": "timeout.9",
+        "title": "超时 · 缓存下单结果",
+        "actor": "幂等账本",
+        "text": "把首次结果写回该客户的请求键。",
+        "outcome": "后续重放可复用订单号。",
+        "detail": "",
+        "node_ids": ["save"],
+        "evidence_ids": ["site-checkout-save-2", "def-save", "def-checkout"]
+      },
+      {
+        "id": "timeout.10",
+        "title": "超时 · 返回订单号",
+        "actor": "订单入口",
+        "text": "将受理结果交回订单入口。",
+        "outcome": "客户收到 HTTP 202，可凭订单号查询进度。",
+        "detail": "",
+        "node_ids": ["create"],
+        "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+      },
+      {
+        "id": "conflict",
+        "title": "拒绝复用请求键",
+        "actor": "幂等账本",
+        "text": "账本返回 key_conflict，终止本次下单。",
+        "outcome": "入口返回 HTTP 409，原结果保持不变。",
+        "detail": "商品或数量不同",
+        "node_ids": ["conflict"],
+        "evidence_ids": ["branch-conflict", "def-claim", "def-checkout", "def-create"]
+      },
+      {
+        "id": "sold-out",
+        "title": "库存不足，拒绝下单",
+        "actor": "库存服务",
+        "text": "编排器保存 out_of_stock，跳过建单和扣款。",
+        "outcome": "入口返回 HTTP 422，重放仍得到缺货结果。",
+        "detail": "商品不存在或余量不足",
+        "node_ids": ["sold-out"],
+        "evidence_ids": ["branch-sold-out", "def-reserve", "def-checkout", "def-save", "def-create"]
+      }
+    ],
+    "paths": [
+      {
+        "id": "order",
+        "label": "正常下单",
+        "entry": "客户首次提交商品编号、购买数量和幂等键。",
+        "intro": "先留货和建单，再提交扣款。",
+        "boundary": "HTTP 202 只表示请求已受理，到账需要回调或反查确认。",
+        "step_ids": ["order.1", "order.2", "order.3", "order.4", "order.5", "order.6", "order.7", "order.8", "order.9", "order.10"],
+        "lanes": [],
+        "failure_ids": ["conflict", "sold-out"],
+        "role_ids": ["create", "checkout", "claim", "reserve", "insert", "charge"],
+        "handoff_ids": ["handoff-order.2", "handoff-order.3", "handoff-order.4", "handoff-order.5", "handoff-order.6", "handoff-order.9"],
+        "files": ["src/api/orders/order-routes.ts", "src/checkout/checkout-service.ts", "src/storage/idempotency/idempotency-ledger.ts", "src/inventory/inventory-service.ts", "src/storage/orders/order-store.ts", "src/payment/payment-client.ts"]
+      },
+      {
+        "id": "replay",
+        "label": "幂等重放",
+        "entry": "客户用相同请求键重试已完成的下单。",
+        "intro": "直接取回原订单号。",
+        "boundary": "本次请求不会再次预占、建单或发起扣款。",
+        "step_ids": ["replay.1", "replay.2", "replay.3", "replay.4", "replay.5", "replay.6"],
+        "lanes": [],
+        "failure_ids": ["conflict"],
+        "role_ids": ["create", "checkout", "claim"],
+        "handoff_ids": ["handoff-order.2", "handoff-replay.3"],
+        "files": ["src/api/orders/order-routes.ts", "src/checkout/checkout-service.ts", "src/storage/idempotency/idempotency-ledger.ts"]
+      },
+      {
+        "id": "timeout",
+        "label": "扣款请求超时",
+        "entry": "下单后渠道请求超时。",
+        "intro": "把不确定的扣款结果连同订单号返回给客户。",
+        "boundary": "远端可能已经受理，后续以支付回调或超时对账为准。",
+        "step_ids": ["timeout.1", "timeout.2", "timeout.3", "timeout.4", "timeout.5", "timeout.6", "timeout.7", "timeout.8", "timeout.9", "timeout.10"],
+        "lanes": [],
+        "failure_ids": [],
+        "role_ids": ["create", "checkout", "claim", "reserve", "insert", "charge"],
+        "handoff_ids": ["handoff-order.2", "handoff-order.3", "handoff-order.4", "handoff-order.5", "handoff-order.6", "handoff-order.9"],
+        "files": ["src/api/orders/order-routes.ts", "src/checkout/checkout-service.ts", "src/storage/idempotency/idempotency-ledger.ts", "src/inventory/inventory-service.ts", "src/storage/orders/order-store.ts", "src/payment/payment-client.ts"]
+      }
+    ],
+    "roles": [
+      {
+        "id": "create",
+        "title": "订单入口",
+        "duty": "校验下单请求并调用履约编排器。",
+        "files": ["src/api/orders/order-routes.ts"],
+        "evidence_ids": ["def-create"]
+      },
+      {
+        "id": "checkout",
+        "title": "履约编排",
+        "duty": "按幂等键受理订单，先预占库存并建单，再请求支付。",
+        "files": ["src/checkout/checkout-service.ts"],
+        "evidence_ids": ["def-checkout"]
+      },
+      {
+        "id": "claim",
+        "title": "幂等账本",
+        "duty": "按请求内容区分首次提交和幂等重放，保存同一幂等键的受理结果。",
+        "files": ["src/storage/idempotency/idempotency-ledger.ts"],
+        "evidence_ids": ["def-claim", "def-save"]
+      },
+      {
+        "id": "reserve",
+        "title": "库存服务",
+        "duty": "校验可用库存并登记预占。",
+        "files": ["src/inventory/inventory-service.ts"],
+        "evidence_ids": ["def-reserve"]
+      },
+      {
+        "id": "insert",
+        "title": "订单存储",
+        "duty": "保存待支付订单。",
+        "files": ["src/storage/orders/order-store.ts"],
+        "evidence_ids": ["def-insert"]
+      },
+      {
+        "id": "charge",
+        "title": "支付适配器",
+        "duty": "向注入的支付渠道发起扣款请求。",
+        "files": ["src/payment/payment-client.ts"],
+        "evidence_ids": ["def-charge"]
+      }
+    ],
+    "handoffs": [
+      {
+        "id": "handoff-order.2",
+        "from": "create",
+        "to": "checkout",
+        "label": "交给履约编排",
+        "kind": "异步请求",
+        "send": "传入下单请求与支付渠道。",
+        "receive": "先检查这次购买是否已受理。",
+        "detail": "客户已登录且参数有效",
+        "evidence_ids": ["site-create-checkout", "def-checkout", "def-create"]
+      },
+      {
+        "id": "handoff-order.3",
+        "from": "checkout",
+        "to": "claim",
+        "label": "占用请求键",
+        "kind": "同步调用",
+        "send": "按客户和请求键查找账本。",
+        "receive": "首次登记商品与数量，返回 undefined。",
+        "detail": "",
+        "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+      },
+      {
+        "id": "handoff-order.4",
+        "from": "checkout",
+        "to": "reserve",
+        "label": "预占商品",
+        "kind": "同步调用",
+        "send": "用新订单号按请求中的商品和数量预占库存。",
+        "receive": "扣减对应的可售数量，按服务端单价和购买数量计算订单总价。",
+        "detail": "首次提交",
+        "evidence_ids": ["site-checkout-reserve", "def-reserve", "def-checkout"]
+      },
+      {
+        "id": "handoff-order.5",
+        "from": "checkout",
+        "to": "insert",
+        "label": "写入待支付订单",
+        "kind": "同步调用",
+        "send": "保存预占明细、客户和当前时间。",
+        "receive": "订单进入 PAYMENT_PENDING，支付期限为 15 分钟。",
+        "detail": "库存充足",
+        "evidence_ids": ["site-checkout-insert", "def-insert", "def-checkout"]
+      },
+      {
+        "id": "handoff-order.6",
+        "from": "checkout",
+        "to": "charge",
+        "label": "向渠道提交扣款",
+        "kind": "异步请求",
+        "send": "按订单号和订单总价发起扣款请求。",
+        "receive": "等待渠道受理或返回请求错误。",
+        "detail": "",
+        "evidence_ids": ["site-checkout-charge", "def-charge", "def-checkout"]
+      },
+      {
+        "id": "handoff-order.9",
+        "from": "checkout",
+        "to": "claim",
+        "label": "缓存下单结果",
+        "kind": "同步调用",
+        "send": "把首次结果写回该客户的请求键。",
+        "receive": "后续重放可复用订单号。",
+        "detail": "",
+        "evidence_ids": ["site-checkout-save-2", "def-save", "def-checkout"]
+      },
+      {
+        "id": "handoff-replay.3",
+        "from": "checkout",
+        "to": "claim",
+        "label": "查找历史结果",
+        "kind": "同步调用",
+        "send": "核对请求键下保存的商品与数量。",
+        "receive": "命中相同购买请求。",
+        "detail": "",
+        "evidence_ids": ["site-checkout-claim", "def-claim", "def-checkout"]
+      }
+    ],
+    "files": [
+      {
+        "path": "src/api/orders/order-routes.ts",
+        "title": "订单入口",
+        "description": "校验下单请求并调用履约编排器。",
+        "detail": "涉及函数包括 handleCreateOrderRequest。",
+        "step_ids": ["order.1", "order.2", "order.10", "replay.1", "replay.2", "replay.6", "timeout.1", "timeout.2", "timeout.10", "conflict", "sold-out"],
+        "evidence_ids": ["def-create", "site-create-checkout"]
+      },
+      {
+        "path": "src/checkout/checkout-service.ts",
+        "title": "履约编排",
+        "description": "按幂等键受理订单，先预占库存并建单，再请求支付。",
+        "detail": "涉及函数包括 orchestrateOrderCheckout。",
+        "step_ids": ["order.2", "order.3", "order.4", "order.5", "order.6", "order.7", "order.8", "order.9", "order.10", "replay.2", "replay.3", "replay.4", "replay.5", "replay.6", "timeout.2", "timeout.3", "timeout.4", "timeout.5", "timeout.6", "timeout.7", "timeout.8", "timeout.9", "timeout.10", "conflict", "sold-out"],
+        "evidence_ids": ["def-checkout", "site-checkout-claim", "site-checkout-reserve", "site-checkout-insert", "site-checkout-charge", "site-checkout-save-2", "branch-sold-out"]
+      },
+      {
+        "path": "src/storage/idempotency/idempotency-ledger.ts",
+        "title": "幂等账本",
+        "description": "按请求内容区分首次提交和幂等重放，保存同一幂等键的受理结果。",
+        "detail": "涉及函数包括 claimCheckoutIdempotencyKey、saveCheckoutIdempotencyResult。",
+        "step_ids": ["order.3", "order.9", "replay.3", "replay.4", "timeout.3", "timeout.9", "conflict", "sold-out"],
+        "evidence_ids": ["def-claim", "def-save", "branch-conflict"]
+      },
+      {
+        "path": "src/inventory/inventory-service.ts",
+        "title": "库存服务",
+        "description": "校验可用库存并登记预占。",
+        "detail": "涉及函数包括 reserveInventoryStock。",
+        "step_ids": ["order.4", "timeout.4", "sold-out"],
+        "evidence_ids": ["def-reserve"]
+      },
+      {
+        "path": "src/storage/orders/order-store.ts",
+        "title": "订单存储",
+        "description": "保存待支付订单。",
+        "detail": "涉及函数包括 insertPendingOrder。",
+        "step_ids": ["order.5", "timeout.5"],
+        "evidence_ids": ["def-insert"]
+      },
+      {
+        "path": "src/payment/payment-client.ts",
+        "title": "支付适配器",
+        "description": "向注入的支付渠道发起扣款请求。",
+        "detail": "涉及函数包括 requestExternalPaymentCharge。",
+        "step_ids": ["order.6", "order.7", "timeout.6", "timeout.7"],
+        "evidence_ids": ["def-charge"]
+      }
+    ]
+  }
+}

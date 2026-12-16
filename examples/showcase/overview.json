@@ -1,0 +1,2045 @@
+{
+  "schema_version": "1.0",
+  "fictional": true,
+  "result_id": "result-overview",
+  "binding": {
+    "project_id": "project-showcase",
+    "feature_id": "feat-overview",
+    "scenario_id": "scenario-overview",
+    "question_revision_id": "question-overview",
+    "source_snapshot_id": "snapshot-showcase",
+    "run_id": "run-overview"
+  },
+  "provider": {
+    "provider_id": "demo",
+    "connection_id": "local-demo",
+    "adapter_version": "1.0.0-demo"
+  },
+  "summary": {
+    "text": "下单先预占库存并保存待支付订单。回调和超时对账都能确认到账，只有成功更新订单的一方才能确认库存并写入履约事件。",
+    "claim_ids": ["claim-feat-order-checkout", "claim-feat-order-query", "claim-feat-payment-webhook", "claim-feat-timeout-reconcile"]
+  },
+  "coverage": {
+    "covered_scope": ["下单与库存预占", "订单详情与履约进度查询", "支付异步回调与履约投递", "超时订单对账与库存补偿"],
+    "unresolved_scope": ["缺少远端支付实现，无法确定扣款、退避策略和回调周期。", "发件箱缺少下游消费者和投递重试器，无法确认物流或短信送达。", "MANUAL_REVIEW 后的人工退款或放行流程未实现。"]
+  },
+  "nodes": [
+    {
+      "node_id": "comp-http-api",
+      "kind": "execution_boundary",
+      "label": "HTTP 订单网关",
+      "description": "校验下单请求，按订单号查询进度。",
+      "inputs": [],
+      "outputs": [
+        {
+          "io_id": "comp-http-api-to-orchestrator",
+          "name": "下单请求",
+          "availability": "specified",
+          "data_type": "CheckoutRequest",
+          "value_or_shape": null,
+          "description": "网关把校验过的客户、幂等键、商品和数量交给下单流程。",
+          "claim_ids": ["claim-comp-http-api"],
+          "evidence_ids": ["site-create-checkout"]
+        },
+        {
+          "io_id": "comp-http-api-to-orders",
+          "name": "订单号",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "查询入口按订单号读取本地订单快照。",
+          "claim_ids": ["claim-comp-http-api"],
+          "evidence_ids": ["site-get-find"]
+        }
+      ],
+      "claim_ids": ["claim-comp-http-api"],
+      "evidence_ids": ["def-create", "def-get"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "HTTP 订单网关",
+        "label": "HTTP 订单网关",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-http-api"],
+        "evidence_ids": ["def-create", "def-get"]
+      }
+    },
+    {
+      "node_id": "comp-webhook-ingress",
+      "kind": "execution_boundary",
+      "label": "支付回调入口",
+      "description": "接收支付通知，验签后解析正文。",
+      "inputs": [],
+      "outputs": [
+        {
+          "io_id": "comp-webhook-ingress-to-callback",
+          "name": "到账通知",
+          "availability": "specified",
+          "data_type": "WebhookPayload",
+          "value_or_shape": null,
+          "description": "入口验证原始报文签名后，将解析出的成功事件交给回调处理器。",
+          "claim_ids": ["claim-comp-webhook-ingress"],
+          "evidence_ids": ["site-webhook-verify", "site-webhook-process"]
+        }
+      ],
+      "claim_ids": ["claim-comp-webhook-ingress"],
+      "evidence_ids": ["def-webhook"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付回调入口",
+        "label": "支付回调入口",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-webhook-ingress"],
+        "evidence_ids": ["def-webhook"]
+      }
+    },
+    {
+      "node_id": "comp-reconcile-scheduler",
+      "kind": "execution_boundary",
+      "label": "定时对账触发器",
+      "description": "按本轮时间触发到期订单扫描。",
+      "inputs": [],
+      "outputs": [
+        {
+          "io_id": "comp-reconcile-scheduler-to-worker",
+          "name": "扫描时间",
+          "availability": "specified",
+          "data_type": "number",
+          "value_or_shape": null,
+          "description": "定时入口将本轮时间传给批量对账任务。",
+          "claim_ids": ["claim-comp-reconcile-scheduler"],
+          "evidence_ids": ["site-tick-scan"]
+        }
+      ],
+      "claim_ids": ["claim-comp-reconcile-scheduler"],
+      "evidence_ids": ["def-tick"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "定时对账触发器",
+        "label": "定时对账触发器",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-reconcile-scheduler"],
+        "evidence_ids": ["def-tick"]
+      }
+    },
+    {
+      "node_id": "comp-checkout-orchestrator",
+      "kind": "stage",
+      "label": "下单履约编排器",
+      "description": "预占库存、创建订单并请求扣款。",
+      "inputs": [
+        {
+          "io_id": "comp-checkout-orchestrator-from-api",
+          "name": "下单请求",
+          "availability": "specified",
+          "data_type": "CheckoutRequest",
+          "value_or_shape": null,
+          "description": "网关把校验过的客户、幂等键、商品和数量交给下单流程。",
+          "claim_ids": ["claim-comp-checkout-orchestrator"],
+          "evidence_ids": ["def-checkout"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "comp-checkout-orchestrator-to-ledger",
+          "name": "客户与请求键",
+          "availability": "specified",
+          "data_type": "CheckoutRequest",
+          "value_or_shape": null,
+          "description": "编排器用客户和幂等键占位，完成时保存可重放的结果。",
+          "claim_ids": ["claim-comp-checkout-orchestrator"],
+          "evidence_ids": ["site-checkout-claim", "site-checkout-save", "site-checkout-save-2"]
+        },
+        {
+          "io_id": "comp-checkout-orchestrator-to-stock",
+          "name": "订单号、商品与数量",
+          "availability": "specified",
+          "data_type": "string, string, number",
+          "value_or_shape": null,
+          "description": "库存服务按商品和数量预占，并用订单号登记。",
+          "claim_ids": ["claim-comp-checkout-orchestrator"],
+          "evidence_ids": ["site-checkout-reserve"]
+        },
+        {
+          "io_id": "comp-checkout-orchestrator-to-gateway",
+          "name": "扣款请求",
+          "availability": "specified",
+          "data_type": "PaymentRequest",
+          "value_or_shape": null,
+          "description": "订单号与按服务端价格计算的金额随扣款请求送入支付适配器。",
+          "claim_ids": ["claim-comp-checkout-orchestrator"],
+          "evidence_ids": ["site-checkout-charge"]
+        },
+        {
+          "io_id": "comp-checkout-orchestrator-to-orders",
+          "name": "预占明细",
+          "availability": "specified",
+          "data_type": "StockReservation",
+          "value_or_shape": null,
+          "description": "编排器提交预占明细和客户信息，存储端设置支付期限。",
+          "claim_ids": ["claim-comp-checkout-orchestrator"],
+          "evidence_ids": ["site-checkout-insert"]
+        }
+      ],
+      "claim_ids": ["claim-comp-checkout-orchestrator"],
+      "evidence_ids": ["def-checkout"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "下单履约编排器",
+        "label": "下单履约编排器",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-checkout-orchestrator"],
+        "evidence_ids": ["def-checkout"]
+      }
+    },
+    {
+      "node_id": "comp-inventory-service",
+      "kind": "stage",
+      "label": "库存预占服务",
+      "description": "预占时扣减可售量，取消时归还。",
+      "inputs": [
+        {
+          "io_id": "comp-inventory-service-from-orchestrator",
+          "name": "订单号、商品与数量",
+          "availability": "specified",
+          "data_type": "string, string, number",
+          "value_or_shape": null,
+          "description": "库存服务按商品和数量预占，并用订单号登记。",
+          "claim_ids": ["claim-comp-inventory-service"],
+          "evidence_ids": ["def-reserve"]
+        },
+        {
+          "io_id": "comp-inventory-service-from-callback",
+          "name": "订单号",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "回调成功更新待支付订单后，按订单号核销预占记录。",
+          "claim_ids": ["claim-comp-inventory-service"],
+          "evidence_ids": ["def-confirm"]
+        },
+        {
+          "io_id": "comp-inventory-service-from-worker",
+          "name": "订单号",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "渠道确认支付后核销预占，确认关闭后归还库存。",
+          "claim_ids": ["claim-comp-inventory-service"],
+          "evidence_ids": ["def-confirm", "def-release"]
+        }
+      ],
+      "outputs": [],
+      "claim_ids": ["claim-comp-inventory-service"],
+      "evidence_ids": ["def-reserve", "def-confirm", "def-release"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "库存预占服务",
+        "label": "库存预占服务",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-inventory-service"],
+        "evidence_ids": ["def-reserve", "def-confirm", "def-release"]
+      }
+    },
+    {
+      "node_id": "comp-callback-processor",
+      "kind": "stage",
+      "label": "异步回调处理器",
+      "description": "校验回调，处理到账与晚到通知。",
+      "inputs": [
+        {
+          "io_id": "comp-callback-processor-from-ingress",
+          "name": "到账通知",
+          "availability": "specified",
+          "data_type": "WebhookPayload",
+          "value_or_shape": null,
+          "description": "入口验证原始报文签名后，将解析出的成功事件交给回调处理器。",
+          "claim_ids": ["claim-comp-callback-processor"],
+          "evidence_ids": ["def-verify", "def-process"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "comp-callback-processor-to-ledger",
+          "name": "事件编号",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "回调处理器用事件编号识别重复的成功通知。",
+          "claim_ids": ["claim-comp-callback-processor"],
+          "evidence_ids": ["site-process-acquire"]
+        },
+        {
+          "io_id": "comp-callback-processor-to-orders",
+          "name": "状态变更",
+          "availability": "specified",
+          "data_type": "StatusChange",
+          "value_or_shape": null,
+          "description": "回调核对订单后，按原状态确认到账或转人工核查。",
+          "claim_ids": ["claim-comp-callback-processor"],
+          "evidence_ids": ["site-process-find", "site-process-transition", "site-process-transition-2"]
+        },
+        {
+          "io_id": "comp-callback-processor-to-stock",
+          "name": "订单号",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "回调成功更新待支付订单后，按订单号核销预占记录。",
+          "claim_ids": ["claim-comp-callback-processor"],
+          "evidence_ids": ["site-process-confirm"]
+        },
+        {
+          "io_id": "comp-callback-processor-to-outbox",
+          "name": "已支付订单",
+          "availability": "specified",
+          "data_type": "OrderRecord",
+          "value_or_shape": null,
+          "description": "回调提交已支付订单，发件箱生成待投递事件。",
+          "claim_ids": ["claim-comp-callback-processor"],
+          "evidence_ids": ["site-process-enqueue"]
+        }
+      ],
+      "claim_ids": ["claim-comp-callback-processor"],
+      "evidence_ids": ["def-verify", "def-process"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "异步回调处理器",
+        "label": "异步回调处理器",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-callback-processor"],
+        "evidence_ids": ["def-verify", "def-process"]
+      }
+    },
+    {
+      "node_id": "comp-reconcile-worker",
+      "kind": "stage",
+      "label": "超时对账与补偿器",
+      "description": "反查支付结果，补单或归还库存。",
+      "inputs": [
+        {
+          "io_id": "comp-reconcile-worker-from-scheduler",
+          "name": "扫描时间",
+          "availability": "specified",
+          "data_type": "number",
+          "value_or_shape": null,
+          "description": "定时入口将本轮时间传给批量对账任务。",
+          "claim_ids": ["claim-comp-reconcile-worker"],
+          "evidence_ids": ["def-scan"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "comp-reconcile-worker-to-orders",
+          "name": "到期截止时间",
+          "availability": "specified",
+          "data_type": "number",
+          "value_or_shape": null,
+          "description": "对账任务按当前时间筛出支付期限已到的待支付订单。",
+          "claim_ids": ["claim-comp-reconcile-worker"],
+          "evidence_ids": ["site-scan-list"]
+        },
+        {
+          "io_id": "comp-reconcile-worker-to-gateway",
+          "name": "订单号",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "对账任务按订单号查询渠道的支付结果。",
+          "claim_ids": ["claim-comp-reconcile-worker"],
+          "evidence_ids": ["site-check-query"]
+        },
+        {
+          "io_id": "comp-reconcile-worker-to-stock",
+          "name": "订单号",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "渠道确认支付后核销预占，确认关闭后归还库存。",
+          "claim_ids": ["claim-comp-reconcile-worker"],
+          "evidence_ids": ["site-check-confirm", "site-check-release"]
+        },
+        {
+          "io_id": "comp-reconcile-worker-to-outbox",
+          "name": "补单记录",
+          "availability": "specified",
+          "data_type": "OrderRecord",
+          "value_or_shape": null,
+          "description": "补单成功后，把已支付订单交给发件箱。",
+          "claim_ids": ["claim-comp-reconcile-worker"],
+          "evidence_ids": ["site-check-enqueue"]
+        }
+      ],
+      "claim_ids": ["claim-comp-reconcile-worker"],
+      "evidence_ids": ["def-scan", "def-check"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "超时对账与补偿器",
+        "label": "超时对账与补偿器",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-reconcile-worker"],
+        "evidence_ids": ["def-scan", "def-check"]
+      }
+    },
+    {
+      "node_id": "comp-order-store",
+      "kind": "resource",
+      "label": "订单状态存储",
+      "description": "按原状态更新订单，返回快照。",
+      "inputs": [
+        {
+          "io_id": "comp-order-store-from-api",
+          "name": "订单号",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "查询入口按订单号读取本地订单快照。",
+          "claim_ids": ["claim-comp-order-store"],
+          "evidence_ids": ["def-find"]
+        },
+        {
+          "io_id": "comp-order-store-from-orchestrator",
+          "name": "预占明细",
+          "availability": "specified",
+          "data_type": "StockReservation",
+          "value_or_shape": null,
+          "description": "编排器提交预占明细和客户信息，存储端设置支付期限。",
+          "claim_ids": ["claim-comp-order-store"],
+          "evidence_ids": ["def-insert"]
+        },
+        {
+          "io_id": "comp-order-store-from-callback",
+          "name": "状态变更",
+          "availability": "specified",
+          "data_type": "StatusChange",
+          "value_or_shape": null,
+          "description": "回调核对订单后，按原状态确认到账或转人工核查。",
+          "claim_ids": ["claim-comp-order-store"],
+          "evidence_ids": ["def-find", "def-transition"]
+        },
+        {
+          "io_id": "comp-order-store-from-worker",
+          "name": "到期截止时间",
+          "availability": "specified",
+          "data_type": "number",
+          "value_or_shape": null,
+          "description": "对账任务按当前时间筛出支付期限已到的待支付订单。",
+          "claim_ids": ["claim-comp-order-store"],
+          "evidence_ids": ["def-list"]
+        }
+      ],
+      "outputs": [],
+      "claim_ids": ["claim-comp-order-store"],
+      "evidence_ids": ["def-insert", "def-find", "def-transition", "def-list"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "订单状态存储",
+        "label": "订单状态存储",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-order-store"],
+        "evidence_ids": ["def-insert", "def-find", "def-transition", "def-list"]
+      }
+    },
+    {
+      "node_id": "comp-idempotency-ledger",
+      "kind": "resource",
+      "label": "幂等与防重账本",
+      "description": "缓存下单结果，拦截重复通知。",
+      "inputs": [
+        {
+          "io_id": "comp-idempotency-ledger-from-orchestrator",
+          "name": "客户与请求键",
+          "availability": "specified",
+          "data_type": "CheckoutRequest",
+          "value_or_shape": null,
+          "description": "编排器用客户和幂等键占位，完成时保存可重放的结果。",
+          "claim_ids": ["claim-comp-idempotency-ledger"],
+          "evidence_ids": ["def-claim", "def-save"]
+        },
+        {
+          "io_id": "comp-idempotency-ledger-from-callback",
+          "name": "事件编号",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "回调处理器用事件编号识别重复的成功通知。",
+          "claim_ids": ["claim-comp-idempotency-ledger"],
+          "evidence_ids": ["def-acquire"]
+        }
+      ],
+      "outputs": [],
+      "claim_ids": ["claim-comp-idempotency-ledger"],
+      "evidence_ids": ["def-claim", "def-save", "def-acquire"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "幂等与防重账本",
+        "label": "幂等与防重账本",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-idempotency-ledger"],
+        "evidence_ids": ["def-claim", "def-save", "def-acquire"]
+      }
+    },
+    {
+      "node_id": "comp-event-outbox",
+      "kind": "resource",
+      "label": "履约事件发件箱",
+      "description": "按订单去重，暂存履约事件。",
+      "inputs": [
+        {
+          "io_id": "comp-event-outbox-from-callback",
+          "name": "已支付订单",
+          "availability": "specified",
+          "data_type": "OrderRecord",
+          "value_or_shape": null,
+          "description": "回调提交已支付订单，发件箱生成待投递事件。",
+          "claim_ids": ["claim-comp-event-outbox"],
+          "evidence_ids": ["def-enqueue"]
+        },
+        {
+          "io_id": "comp-event-outbox-from-worker",
+          "name": "补单记录",
+          "availability": "specified",
+          "data_type": "OrderRecord",
+          "value_or_shape": null,
+          "description": "补单成功后，把已支付订单交给发件箱。",
+          "claim_ids": ["claim-comp-event-outbox"],
+          "evidence_ids": ["def-enqueue"]
+        }
+      ],
+      "outputs": [],
+      "claim_ids": ["claim-comp-event-outbox"],
+      "evidence_ids": ["def-enqueue", "def-events"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "履约事件发件箱",
+        "label": "履约事件发件箱",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-event-outbox"],
+        "evidence_ids": ["def-enqueue", "def-events"]
+      }
+    },
+    {
+      "node_id": "comp-payment-gateway",
+      "kind": "execution_boundary",
+      "label": "外部支付网关边界",
+      "description": "向支付渠道提交扣款和查单请求。",
+      "inputs": [
+        {
+          "io_id": "comp-payment-gateway-from-orchestrator",
+          "name": "扣款请求",
+          "availability": "specified",
+          "data_type": "PaymentRequest",
+          "value_or_shape": null,
+          "description": "订单号与按服务端价格计算的金额随扣款请求送入支付适配器。",
+          "claim_ids": ["claim-comp-payment-gateway"],
+          "evidence_ids": ["def-charge"]
+        },
+        {
+          "io_id": "comp-payment-gateway-from-worker",
+          "name": "订单号",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "对账任务按订单号查询渠道的支付结果。",
+          "claim_ids": ["claim-comp-payment-gateway"],
+          "evidence_ids": ["def-query"]
+        }
+      ],
+      "outputs": [],
+      "claim_ids": ["claim-comp-payment-gateway"],
+      "evidence_ids": ["def-charge", "def-query", "def-port"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "外部支付网关边界",
+        "label": "外部支付网关边界",
+        "status": "source_supported",
+        "claim_ids": ["claim-comp-payment-gateway"],
+        "evidence_ids": ["def-charge", "def-query", "def-port"]
+      }
+    },
+    {
+      "node_id": "feat-order-checkout",
+      "kind": "stage",
+      "label": "下单与库存预占",
+      "description": "库存充足时生成待支付订单，重复请求可取回首次结果。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-feat-order-checkout"],
+      "evidence_ids": ["def-create", "def-checkout", "def-claim", "def-reserve", "def-save", "def-insert", "def-charge"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "客户提交商品、数量和幂等键。",
+        "label": "客户提交商品、数量和幂等键。",
+        "status": "source_supported",
+        "claim_ids": ["claim-feat-order-checkout"],
+        "evidence_ids": ["def-create", "def-checkout", "def-claim", "def-reserve", "def-save", "def-insert", "def-charge"]
+      }
+    },
+    {
+      "node_id": "feat-order-query",
+      "kind": "stage",
+      "label": "订单详情与履约进度查询",
+      "description": "读取当前订单快照，返回本地记录的履约进度。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-feat-order-query"],
+      "evidence_ids": ["def-get", "def-find"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "客户按订单号查询。",
+        "label": "客户按订单号查询。",
+        "status": "source_supported",
+        "claim_ids": ["claim-feat-order-query"],
+        "evidence_ids": ["def-get", "def-find"]
+      }
+    },
+    {
+      "node_id": "feat-payment-webhook",
+      "kind": "stage",
+      "label": "支付异步回调与履约投递",
+      "description": "通过验签和防重后确认支付与库存，并写入待投递事件。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-feat-payment-webhook"],
+      "evidence_ids": ["def-webhook", "def-verify", "def-process", "def-find", "def-acquire", "def-transition", "def-confirm", "def-enqueue"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付渠道送达支付成功通知。",
+        "label": "支付渠道送达支付成功通知。",
+        "status": "source_supported",
+        "claim_ids": ["claim-feat-payment-webhook"],
+        "evidence_ids": ["def-webhook", "def-verify", "def-process", "def-find", "def-acquire", "def-transition", "def-confirm", "def-enqueue"]
+      }
+    },
+    {
+      "node_id": "feat-timeout-reconcile",
+      "kind": "stage",
+      "label": "超时订单对账与库存补偿",
+      "description": "渠道确认支付则补单，关闭则取消释库，结果不明则延后。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-feat-timeout-reconcile"],
+      "evidence_ids": ["def-tick", "def-scan", "def-list", "def-check", "def-query", "def-transition", "def-confirm", "def-enqueue", "def-release"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "定时任务发起一轮对账。",
+        "label": "定时任务发起一轮对账。",
+        "status": "source_supported",
+        "claim_ids": ["claim-feat-timeout-reconcile"],
+        "evidence_ids": ["def-tick", "def-scan", "def-list", "def-check", "def-query", "def-transition", "def-confirm", "def-enqueue", "def-release"]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "rel-api-orchestrator",
+      "kind": "execution_boundary",
+      "source_node_id": "comp-http-api",
+      "target_node_id": "comp-checkout-orchestrator",
+      "label": "发起下单履约",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-api-orchestrator"],
+      "evidence_ids": ["site-create-checkout", "def-checkout"],
+      "transfers": [
+        {
+          "label": "下单请求",
+          "source_output_id": "comp-http-api-to-orchestrator",
+          "target_input_id": "comp-checkout-orchestrator-from-api",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-api-orchestrator"],
+          "evidence_ids": ["site-create-checkout", "def-checkout"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-api-orders",
+      "kind": "data_read",
+      "source_node_id": "comp-http-api",
+      "target_node_id": "comp-order-store",
+      "label": "查询订单状态",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-api-orders"],
+      "evidence_ids": ["site-get-find", "def-find"],
+      "transfers": [
+        {
+          "label": "订单号",
+          "source_output_id": "comp-http-api-to-orders",
+          "target_input_id": "comp-order-store-from-api",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-api-orders"],
+          "evidence_ids": ["site-get-find", "def-find"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-ingress-callback",
+      "kind": "sync_call",
+      "source_node_id": "comp-webhook-ingress",
+      "target_node_id": "comp-callback-processor",
+      "label": "递交支付回调",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-ingress-callback"],
+      "evidence_ids": ["site-webhook-verify", "site-webhook-process", "def-verify", "def-process"],
+      "transfers": [
+        {
+          "label": "到账通知",
+          "source_output_id": "comp-webhook-ingress-to-callback",
+          "target_input_id": "comp-callback-processor-from-ingress",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-ingress-callback"],
+          "evidence_ids": ["site-webhook-verify", "site-webhook-process", "def-verify", "def-process"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-scheduler-worker",
+      "kind": "execution_boundary",
+      "source_node_id": "comp-reconcile-scheduler",
+      "target_node_id": "comp-reconcile-worker",
+      "label": "触发超时扫描",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-scheduler-worker"],
+      "evidence_ids": ["site-tick-scan", "def-scan"],
+      "transfers": [
+        {
+          "label": "扫描时间",
+          "source_output_id": "comp-reconcile-scheduler-to-worker",
+          "target_input_id": "comp-reconcile-worker-from-scheduler",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-scheduler-worker"],
+          "evidence_ids": ["site-tick-scan", "def-scan"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-orchestrator-ledger",
+      "kind": "sync_call",
+      "source_node_id": "comp-checkout-orchestrator",
+      "target_node_id": "comp-idempotency-ledger",
+      "label": "校验下单幂等键",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-orchestrator-ledger"],
+      "evidence_ids": ["site-checkout-claim", "site-checkout-save", "site-checkout-save-2", "def-claim", "def-save"],
+      "transfers": [
+        {
+          "label": "客户与请求键",
+          "source_output_id": "comp-checkout-orchestrator-to-ledger",
+          "target_input_id": "comp-idempotency-ledger-from-orchestrator",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-orchestrator-ledger"],
+          "evidence_ids": ["site-checkout-claim", "site-checkout-save", "site-checkout-save-2", "def-claim", "def-save"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-orchestrator-stock",
+      "kind": "sync_call",
+      "source_node_id": "comp-checkout-orchestrator",
+      "target_node_id": "comp-inventory-service",
+      "label": "预占商品库存",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-orchestrator-stock"],
+      "evidence_ids": ["site-checkout-reserve", "def-reserve"],
+      "transfers": [
+        {
+          "label": "订单号、商品与数量",
+          "source_output_id": "comp-checkout-orchestrator-to-stock",
+          "target_input_id": "comp-inventory-service-from-orchestrator",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-orchestrator-stock"],
+          "evidence_ids": ["site-checkout-reserve", "def-reserve"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-orchestrator-gateway",
+      "kind": "execution_boundary",
+      "source_node_id": "comp-checkout-orchestrator",
+      "target_node_id": "comp-payment-gateway",
+      "label": "发起外部支付",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-orchestrator-gateway"],
+      "evidence_ids": ["site-checkout-charge", "def-charge"],
+      "transfers": [
+        {
+          "label": "扣款请求",
+          "source_output_id": "comp-checkout-orchestrator-to-gateway",
+          "target_input_id": "comp-payment-gateway-from-orchestrator",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-orchestrator-gateway"],
+          "evidence_ids": ["site-checkout-charge", "def-charge"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-orchestrator-orders",
+      "kind": "sync_call",
+      "source_node_id": "comp-checkout-orchestrator",
+      "target_node_id": "comp-order-store",
+      "label": "写入待支付订单",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-orchestrator-orders"],
+      "evidence_ids": ["site-checkout-insert", "def-insert"],
+      "transfers": [
+        {
+          "label": "预占明细",
+          "source_output_id": "comp-checkout-orchestrator-to-orders",
+          "target_input_id": "comp-order-store-from-orchestrator",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-orchestrator-orders"],
+          "evidence_ids": ["site-checkout-insert", "def-insert"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-callback-ledger",
+      "kind": "sync_call",
+      "source_node_id": "comp-callback-processor",
+      "target_node_id": "comp-idempotency-ledger",
+      "label": "回调事件防重",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-callback-ledger"],
+      "evidence_ids": ["site-process-acquire", "def-acquire"],
+      "transfers": [
+        {
+          "label": "事件编号",
+          "source_output_id": "comp-callback-processor-to-ledger",
+          "target_input_id": "comp-idempotency-ledger-from-callback",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-callback-ledger"],
+          "evidence_ids": ["site-process-acquire", "def-acquire"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-callback-orders",
+      "kind": "sync_call",
+      "source_node_id": "comp-callback-processor",
+      "target_node_id": "comp-order-store",
+      "label": "按原状态更新订单",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-callback-orders"],
+      "evidence_ids": ["site-process-find", "site-process-transition", "site-process-transition-2", "def-find", "def-transition"],
+      "transfers": [
+        {
+          "label": "状态变更",
+          "source_output_id": "comp-callback-processor-to-orders",
+          "target_input_id": "comp-order-store-from-callback",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-callback-orders"],
+          "evidence_ids": ["site-process-find", "site-process-transition", "site-process-transition-2", "def-find", "def-transition"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-callback-stock",
+      "kind": "sync_call",
+      "source_node_id": "comp-callback-processor",
+      "target_node_id": "comp-inventory-service",
+      "label": "确认库存扣减",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-callback-stock"],
+      "evidence_ids": ["site-process-confirm", "def-confirm"],
+      "transfers": [
+        {
+          "label": "订单号",
+          "source_output_id": "comp-callback-processor-to-stock",
+          "target_input_id": "comp-inventory-service-from-callback",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-callback-stock"],
+          "evidence_ids": ["site-process-confirm", "def-confirm"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-callback-outbox",
+      "kind": "data_publish",
+      "source_node_id": "comp-callback-processor",
+      "target_node_id": "comp-event-outbox",
+      "label": "写入履约发件箱",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-callback-outbox"],
+      "evidence_ids": ["site-process-enqueue", "def-enqueue"],
+      "transfers": [
+        {
+          "label": "已支付订单",
+          "source_output_id": "comp-callback-processor-to-outbox",
+          "target_input_id": "comp-event-outbox-from-callback",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-callback-outbox"],
+          "evidence_ids": ["site-process-enqueue", "def-enqueue"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-worker-orders",
+      "kind": "data_read",
+      "source_node_id": "comp-reconcile-worker",
+      "target_node_id": "comp-order-store",
+      "label": "扫描超时待支付单",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-worker-orders"],
+      "evidence_ids": ["site-scan-list", "def-list"],
+      "transfers": [
+        {
+          "label": "到期截止时间",
+          "source_output_id": "comp-reconcile-worker-to-orders",
+          "target_input_id": "comp-order-store-from-worker",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-worker-orders"],
+          "evidence_ids": ["site-scan-list", "def-list"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-worker-gateway",
+      "kind": "execution_boundary",
+      "source_node_id": "comp-reconcile-worker",
+      "target_node_id": "comp-payment-gateway",
+      "label": "反查远端支付态",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-worker-gateway"],
+      "evidence_ids": ["site-check-query", "def-query"],
+      "transfers": [
+        {
+          "label": "订单号",
+          "source_output_id": "comp-reconcile-worker-to-gateway",
+          "target_input_id": "comp-payment-gateway-from-worker",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-worker-gateway"],
+          "evidence_ids": ["site-check-query", "def-query"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-worker-stock",
+      "kind": "sync_call",
+      "source_node_id": "comp-reconcile-worker",
+      "target_node_id": "comp-inventory-service",
+      "label": "确认或释放预占",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-worker-stock"],
+      "evidence_ids": ["site-check-confirm", "site-check-release", "def-confirm", "def-release"],
+      "transfers": [
+        {
+          "label": "订单号",
+          "source_output_id": "comp-reconcile-worker-to-stock",
+          "target_input_id": "comp-inventory-service-from-worker",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-worker-stock"],
+          "evidence_ids": ["site-check-confirm", "site-check-release", "def-confirm", "def-release"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-worker-outbox",
+      "kind": "data_publish",
+      "source_node_id": "comp-reconcile-worker",
+      "target_node_id": "comp-event-outbox",
+      "label": "补写履约事件",
+      "status": "source_supported",
+      "claim_ids": ["claim-rel-worker-outbox"],
+      "evidence_ids": ["site-check-enqueue", "def-enqueue"],
+      "transfers": [
+        {
+          "label": "补单记录",
+          "source_output_id": "comp-reconcile-worker-to-outbox",
+          "target_input_id": "comp-event-outbox-from-worker",
+          "status": "source_supported",
+          "claim_ids": ["claim-rel-worker-outbox"],
+          "evidence_ids": ["site-check-enqueue", "def-enqueue"]
+        }
+      ]
+    },
+    {
+      "edge_id": "rel-timeout",
+      "kind": "control_flow",
+      "source_node_id": "comp-checkout-orchestrator",
+      "target_node_id": "comp-reconcile-worker",
+      "label": "超时后由对账接管",
+      "status": "inferred",
+      "claim_ids": ["claim-rel-timeout"],
+      "evidence_ids": ["def-insert", "def-list"],
+      "condition": "到期时仍待支付"
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "claim-comp-http-api",
+      "statement": "校验下单请求，按订单号查询进度。",
+      "status": "source_supported",
+      "rationale": "可从 handleCreateOrderRequest、handleGetOrderStatus 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-create", "def-get"],
+      "targets": {
+        "node_ids": ["comp-http-api"],
+        "edge_ids": [],
+        "io_ids": ["comp-http-api-to-orchestrator", "comp-http-api-to-orders"]
+      }
+    },
+    {
+      "claim_id": "claim-comp-webhook-ingress",
+      "statement": "接收支付通知，验签后解析正文。",
+      "status": "source_supported",
+      "rationale": "可从 handlePaymentWebhookRequest 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-webhook"],
+      "targets": {
+        "node_ids": ["comp-webhook-ingress"],
+        "edge_ids": [],
+        "io_ids": ["comp-webhook-ingress-to-callback"]
+      }
+    },
+    {
+      "claim_id": "claim-comp-reconcile-scheduler",
+      "statement": "按本轮时间触发到期订单扫描。",
+      "status": "source_supported",
+      "rationale": "可从 runReconcileScheduleTick 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-tick"],
+      "targets": {
+        "node_ids": ["comp-reconcile-scheduler"],
+        "edge_ids": [],
+        "io_ids": ["comp-reconcile-scheduler-to-worker"]
+      }
+    },
+    {
+      "claim_id": "claim-comp-checkout-orchestrator",
+      "statement": "预占库存、创建订单并请求扣款。",
+      "status": "source_supported",
+      "rationale": "可从 orchestrateOrderCheckout 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-checkout"],
+      "targets": {
+        "node_ids": ["comp-checkout-orchestrator"],
+        "edge_ids": [],
+        "io_ids": ["comp-checkout-orchestrator-from-api", "comp-checkout-orchestrator-to-ledger", "comp-checkout-orchestrator-to-stock", "comp-checkout-orchestrator-to-gateway", "comp-checkout-orchestrator-to-orders"]
+      }
+    },
+    {
+      "claim_id": "claim-comp-inventory-service",
+      "statement": "预占时扣减可售量，取消时归还。",
+      "status": "source_supported",
+      "rationale": "可从 reserveInventoryStock、confirmInventoryReservation、releaseInventoryReservation 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-reserve", "def-confirm", "def-release"],
+      "targets": {
+        "node_ids": ["comp-inventory-service"],
+        "edge_ids": [],
+        "io_ids": ["comp-inventory-service-from-orchestrator", "comp-inventory-service-from-callback", "comp-inventory-service-from-worker"]
+      }
+    },
+    {
+      "claim_id": "claim-comp-callback-processor",
+      "statement": "校验回调，处理到账与晚到通知。",
+      "status": "source_supported",
+      "rationale": "可从 verifyPaymentWebhookSignature、processPaymentWebhook 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-verify", "def-process"],
+      "targets": {
+        "node_ids": ["comp-callback-processor"],
+        "edge_ids": [],
+        "io_ids": ["comp-callback-processor-from-ingress", "comp-callback-processor-to-ledger", "comp-callback-processor-to-orders", "comp-callback-processor-to-stock", "comp-callback-processor-to-outbox"]
+      }
+    },
+    {
+      "claim_id": "claim-comp-reconcile-worker",
+      "statement": "反查支付结果，补单或归还库存。",
+      "status": "source_supported",
+      "rationale": "可从 reconcileExpiredPendingOrders、reconcileSinglePendingOrder 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-scan", "def-check"],
+      "targets": {
+        "node_ids": ["comp-reconcile-worker"],
+        "edge_ids": [],
+        "io_ids": ["comp-reconcile-worker-from-scheduler", "comp-reconcile-worker-to-orders", "comp-reconcile-worker-to-gateway", "comp-reconcile-worker-to-stock", "comp-reconcile-worker-to-outbox"]
+      }
+    },
+    {
+      "claim_id": "claim-comp-order-store",
+      "statement": "按原状态更新订单，返回快照。",
+      "status": "source_supported",
+      "rationale": "可从 insertPendingOrder、findOrderRecordById、transitionOrderRecordStatus、listExpiredPendingOrderRecords 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-insert", "def-find", "def-transition", "def-list"],
+      "targets": {
+        "node_ids": ["comp-order-store"],
+        "edge_ids": [],
+        "io_ids": ["comp-order-store-from-api", "comp-order-store-from-orchestrator", "comp-order-store-from-callback", "comp-order-store-from-worker"]
+      }
+    },
+    {
+      "claim_id": "claim-comp-idempotency-ledger",
+      "statement": "缓存下单结果，拦截重复通知。",
+      "status": "source_supported",
+      "rationale": "可从 claimCheckoutIdempotencyKey、saveCheckoutIdempotencyResult、tryAcquireWebhookEventId 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-claim", "def-save", "def-acquire"],
+      "targets": {
+        "node_ids": ["comp-idempotency-ledger"],
+        "edge_ids": [],
+        "io_ids": ["comp-idempotency-ledger-from-orchestrator", "comp-idempotency-ledger-from-callback"]
+      }
+    },
+    {
+      "claim_id": "claim-comp-event-outbox",
+      "statement": "按订单去重，暂存履约事件。",
+      "status": "source_supported",
+      "rationale": "可从 enqueueOrderFulfillmentEvent、listPendingFulfillmentEvents 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-enqueue", "def-events"],
+      "targets": {
+        "node_ids": ["comp-event-outbox"],
+        "edge_ids": [],
+        "io_ids": ["comp-event-outbox-from-callback", "comp-event-outbox-from-worker"]
+      }
+    },
+    {
+      "claim_id": "claim-comp-payment-gateway",
+      "statement": "向支付渠道提交扣款和查单请求。",
+      "status": "source_supported",
+      "rationale": "可从 requestExternalPaymentCharge、queryExternalPaymentStatus、PaymentGatewayTransport 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-charge", "def-query", "def-port"],
+      "targets": {
+        "node_ids": ["comp-payment-gateway"],
+        "edge_ids": [],
+        "io_ids": ["comp-payment-gateway-from-orchestrator", "comp-payment-gateway-from-worker"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-api-orchestrator",
+      "statement": "网关把校验过的客户、幂等键、商品和数量交给下单流程。",
+      "status": "source_supported",
+      "rationale": "依据 orchestrateOrderCheckout 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-create-checkout", "def-checkout"],
+      "targets": {
+        "node_ids": ["comp-http-api", "comp-checkout-orchestrator"],
+        "edge_ids": ["rel-api-orchestrator"],
+        "io_ids": ["comp-http-api-to-orchestrator", "comp-checkout-orchestrator-from-api"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-api-orders",
+      "statement": "查询入口按订单号读取本地订单快照。",
+      "status": "source_supported",
+      "rationale": "依据 findOrderRecordById 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-get-find", "def-find"],
+      "targets": {
+        "node_ids": ["comp-http-api", "comp-order-store"],
+        "edge_ids": ["rel-api-orders"],
+        "io_ids": ["comp-http-api-to-orders", "comp-order-store-from-api"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-ingress-callback",
+      "statement": "入口验证原始报文签名后，将解析出的成功事件交给回调处理器。",
+      "status": "source_supported",
+      "rationale": "依据 verifyPaymentWebhookSignature、processPaymentWebhook 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-webhook-verify", "site-webhook-process", "def-verify", "def-process"],
+      "targets": {
+        "node_ids": ["comp-webhook-ingress", "comp-callback-processor"],
+        "edge_ids": ["rel-ingress-callback"],
+        "io_ids": ["comp-webhook-ingress-to-callback", "comp-callback-processor-from-ingress"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-scheduler-worker",
+      "statement": "定时入口将本轮时间传给批量对账任务。",
+      "status": "source_supported",
+      "rationale": "依据 reconcileExpiredPendingOrders 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-tick-scan", "def-scan"],
+      "targets": {
+        "node_ids": ["comp-reconcile-scheduler", "comp-reconcile-worker"],
+        "edge_ids": ["rel-scheduler-worker"],
+        "io_ids": ["comp-reconcile-scheduler-to-worker", "comp-reconcile-worker-from-scheduler"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-orchestrator-ledger",
+      "statement": "编排器用客户和幂等键占位，完成时保存可重放的结果。",
+      "status": "source_supported",
+      "rationale": "依据 claimCheckoutIdempotencyKey、saveCheckoutIdempotencyResult 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-claim", "site-checkout-save", "site-checkout-save-2", "def-claim", "def-save"],
+      "targets": {
+        "node_ids": ["comp-checkout-orchestrator", "comp-idempotency-ledger"],
+        "edge_ids": ["rel-orchestrator-ledger"],
+        "io_ids": ["comp-checkout-orchestrator-to-ledger", "comp-idempotency-ledger-from-orchestrator"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-orchestrator-stock",
+      "statement": "库存服务按商品和数量预占，并用订单号登记。",
+      "status": "source_supported",
+      "rationale": "依据 reserveInventoryStock 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-reserve", "def-reserve"],
+      "targets": {
+        "node_ids": ["comp-checkout-orchestrator", "comp-inventory-service"],
+        "edge_ids": ["rel-orchestrator-stock"],
+        "io_ids": ["comp-checkout-orchestrator-to-stock", "comp-inventory-service-from-orchestrator"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-orchestrator-gateway",
+      "statement": "订单号与按服务端价格计算的金额随扣款请求送入支付适配器。",
+      "status": "source_supported",
+      "rationale": "依据 requestExternalPaymentCharge 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-charge", "def-charge"],
+      "targets": {
+        "node_ids": ["comp-checkout-orchestrator", "comp-payment-gateway"],
+        "edge_ids": ["rel-orchestrator-gateway"],
+        "io_ids": ["comp-checkout-orchestrator-to-gateway", "comp-payment-gateway-from-orchestrator"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-orchestrator-orders",
+      "statement": "编排器提交预占明细和客户信息，存储端设置支付期限。",
+      "status": "source_supported",
+      "rationale": "依据 insertPendingOrder 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-checkout-insert", "def-insert"],
+      "targets": {
+        "node_ids": ["comp-checkout-orchestrator", "comp-order-store"],
+        "edge_ids": ["rel-orchestrator-orders"],
+        "io_ids": ["comp-checkout-orchestrator-to-orders", "comp-order-store-from-orchestrator"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-callback-ledger",
+      "statement": "回调处理器用事件编号识别重复的成功通知。",
+      "status": "source_supported",
+      "rationale": "依据 tryAcquireWebhookEventId 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-process-acquire", "def-acquire"],
+      "targets": {
+        "node_ids": ["comp-callback-processor", "comp-idempotency-ledger"],
+        "edge_ids": ["rel-callback-ledger"],
+        "io_ids": ["comp-callback-processor-to-ledger", "comp-idempotency-ledger-from-callback"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-callback-orders",
+      "statement": "回调核对订单后，按原状态确认到账或转人工核查。",
+      "status": "source_supported",
+      "rationale": "依据 findOrderRecordById、transitionOrderRecordStatus 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-process-find", "site-process-transition", "site-process-transition-2", "def-find", "def-transition"],
+      "targets": {
+        "node_ids": ["comp-callback-processor", "comp-order-store"],
+        "edge_ids": ["rel-callback-orders"],
+        "io_ids": ["comp-callback-processor-to-orders", "comp-order-store-from-callback"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-callback-stock",
+      "statement": "回调成功更新待支付订单后，按订单号核销预占记录。",
+      "status": "source_supported",
+      "rationale": "依据 confirmInventoryReservation 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-process-confirm", "def-confirm"],
+      "targets": {
+        "node_ids": ["comp-callback-processor", "comp-inventory-service"],
+        "edge_ids": ["rel-callback-stock"],
+        "io_ids": ["comp-callback-processor-to-stock", "comp-inventory-service-from-callback"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-callback-outbox",
+      "statement": "回调提交已支付订单，发件箱生成待投递事件。",
+      "status": "source_supported",
+      "rationale": "依据 enqueueOrderFulfillmentEvent 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-process-enqueue", "def-enqueue"],
+      "targets": {
+        "node_ids": ["comp-callback-processor", "comp-event-outbox"],
+        "edge_ids": ["rel-callback-outbox"],
+        "io_ids": ["comp-callback-processor-to-outbox", "comp-event-outbox-from-callback"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-worker-orders",
+      "statement": "对账任务按当前时间筛出支付期限已到的待支付订单。",
+      "status": "source_supported",
+      "rationale": "依据 listExpiredPendingOrderRecords 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-scan-list", "def-list"],
+      "targets": {
+        "node_ids": ["comp-reconcile-worker", "comp-order-store"],
+        "edge_ids": ["rel-worker-orders"],
+        "io_ids": ["comp-reconcile-worker-to-orders", "comp-order-store-from-worker"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-worker-gateway",
+      "statement": "对账任务按订单号查询渠道的支付结果。",
+      "status": "source_supported",
+      "rationale": "依据 queryExternalPaymentStatus 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-check-query", "def-query"],
+      "targets": {
+        "node_ids": ["comp-reconcile-worker", "comp-payment-gateway"],
+        "edge_ids": ["rel-worker-gateway"],
+        "io_ids": ["comp-reconcile-worker-to-gateway", "comp-payment-gateway-from-worker"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-worker-stock",
+      "statement": "渠道确认支付后核销预占，确认关闭后归还库存。",
+      "status": "source_supported",
+      "rationale": "依据 confirmInventoryReservation、releaseInventoryReservation 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-check-confirm", "site-check-release", "def-confirm", "def-release"],
+      "targets": {
+        "node_ids": ["comp-reconcile-worker", "comp-inventory-service"],
+        "edge_ids": ["rel-worker-stock"],
+        "io_ids": ["comp-reconcile-worker-to-stock", "comp-inventory-service-from-worker"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-worker-outbox",
+      "statement": "补单成功后，把已支付订单交给发件箱。",
+      "status": "source_supported",
+      "rationale": "依据 enqueueOrderFulfillmentEvent 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-check-enqueue", "def-enqueue"],
+      "targets": {
+        "node_ids": ["comp-reconcile-worker", "comp-event-outbox"],
+        "edge_ids": ["rel-worker-outbox"],
+        "io_ids": ["comp-reconcile-worker-to-outbox", "comp-event-outbox-from-worker"]
+      }
+    },
+    {
+      "claim_id": "claim-rel-timeout",
+      "statement": "下单遗留的待支付订单到期后可被后续扫描发现。",
+      "status": "inferred",
+      "rationale": "下单写入待支付状态，定时任务只扫描已到期的待支付单。",
+      "limitations": ["没有从下单到对账的直接调用。"],
+      "evidence_ids": ["def-insert", "def-list"],
+      "targets": {
+        "node_ids": ["comp-checkout-orchestrator", "comp-reconcile-worker"],
+        "edge_ids": ["rel-timeout"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-feat-order-checkout",
+      "statement": "库存充足时生成待支付订单，重复请求可取回首次结果。",
+      "status": "source_supported",
+      "rationale": "可从 handleCreateOrderRequest、orchestrateOrderCheckout、claimCheckoutIdempotencyKey、reserveInventoryStock、saveCheckoutIdempotencyResult、insertPendingOrder、requestExternalPaymentCharge 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-create", "def-checkout", "def-claim", "def-reserve", "def-save", "def-insert", "def-charge"],
+      "targets": {
+        "node_ids": ["feat-order-checkout"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-feat-order-query",
+      "statement": "读取当前订单快照，返回本地记录的履约进度。",
+      "status": "source_supported",
+      "rationale": "可从 handleGetOrderStatus、findOrderRecordById 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-get", "def-find"],
+      "targets": {
+        "node_ids": ["feat-order-query"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-feat-payment-webhook",
+      "statement": "通过验签和防重后确认支付与库存，并写入待投递事件。",
+      "status": "source_supported",
+      "rationale": "可从 handlePaymentWebhookRequest、verifyPaymentWebhookSignature、processPaymentWebhook、findOrderRecordById、tryAcquireWebhookEventId、transitionOrderRecordStatus、confirmInventoryReservation、enqueueOrderFulfillmentEvent 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-webhook", "def-verify", "def-process", "def-find", "def-acquire", "def-transition", "def-confirm", "def-enqueue"],
+      "targets": {
+        "node_ids": ["feat-payment-webhook"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-feat-timeout-reconcile",
+      "statement": "渠道确认支付则补单，关闭则取消释库，结果不明则延后。",
+      "status": "source_supported",
+      "rationale": "可从 runReconcileScheduleTick、reconcileExpiredPendingOrders、listExpiredPendingOrderRecords、reconcileSinglePendingOrder、queryExternalPaymentStatus、transitionOrderRecordStatus、confirmInventoryReservation、enqueueOrderFulfillmentEvent、releaseInventoryReservation 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-tick", "def-scan", "def-list", "def-check", "def-query", "def-transition", "def-confirm", "def-enqueue", "def-release"],
+      "targets": {
+        "node_ids": ["feat-timeout-reconcile"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "def-create",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/orders/order-routes.ts",
+      "line_start": 12,
+      "line_end": 52,
+      "content_sha256": "a3aebaf65c2459acbdec7fc9f7c477996bc1fe634c00147da383db3680d60c2c",
+      "role": "definition",
+      "symbol_id": "handleCreateOrderRequest",
+      "note": "校验下单请求并调用履约编排器"
+    },
+    {
+      "evidence_id": "def-get",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/orders/order-routes.ts",
+      "line_start": 68,
+      "line_end": 86,
+      "content_sha256": "a3aebaf65c2459acbdec7fc9f7c477996bc1fe634c00147da383db3680d60c2c",
+      "role": "definition",
+      "symbol_id": "handleGetOrderStatus",
+      "note": "按订单号读取当前状态"
+    },
+    {
+      "evidence_id": "def-webhook",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/webhooks/webhook-handler.ts",
+      "line_start": 18,
+      "line_end": 38,
+      "content_sha256": "69d95f811b37ac1310f8d3f17fbaef9ad3603e90d17c3d72b672d2efee724892",
+      "role": "definition",
+      "symbol_id": "handlePaymentWebhookRequest",
+      "note": "验签后解析支付通知并交给回调处理器"
+    },
+    {
+      "evidence_id": "def-tick",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/scheduler/reconcile-scheduler.ts",
+      "line_start": 8,
+      "line_end": 20,
+      "content_sha256": "7e88f974869a925c35bec5cae540d850ccd601d04e4c0b5b8a36f8650ddb7c0c",
+      "role": "definition",
+      "symbol_id": "runReconcileScheduleTick",
+      "note": "发起本轮到期订单扫描"
+    },
+    {
+      "evidence_id": "def-checkout",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 12,
+      "line_end": 38,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "definition",
+      "symbol_id": "orchestrateOrderCheckout",
+      "note": "按幂等键受理订单，先预占库存并建单，再请求支付"
+    },
+    {
+      "evidence_id": "def-reserve",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/inventory/inventory-service.ts",
+      "line_start": 11,
+      "line_end": 36,
+      "content_sha256": "d4fd2fa3571672f0cc5cbccd111eb986c3ba1f994ce32f6e7588071bfdaa4c98",
+      "role": "definition",
+      "symbol_id": "reserveInventoryStock",
+      "note": "校验可用库存并登记预占"
+    },
+    {
+      "evidence_id": "def-confirm",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/inventory/inventory-service.ts",
+      "line_start": 39,
+      "line_end": 41,
+      "content_sha256": "d4fd2fa3571672f0cc5cbccd111eb986c3ba1f994ce32f6e7588071bfdaa4c98",
+      "role": "definition",
+      "symbol_id": "confirmInventoryReservation",
+      "note": "将预占库存转为已确认"
+    },
+    {
+      "evidence_id": "def-release",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/inventory/inventory-service.ts",
+      "line_start": 43,
+      "line_end": 50,
+      "content_sha256": "d4fd2fa3571672f0cc5cbccd111eb986c3ba1f994ce32f6e7588071bfdaa4c98",
+      "role": "definition",
+      "symbol_id": "releaseInventoryReservation",
+      "note": "归还已取消订单的预占数量"
+    },
+    {
+      "evidence_id": "def-verify",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/signature-verifier.ts",
+      "line_start": 5,
+      "line_end": 26,
+      "content_sha256": "0e6a3a896db471f85ae5c59c7ccfafc6311cbd74760f2b9273879314e84c0eb7",
+      "role": "definition",
+      "symbol_id": "verifyPaymentWebhookSignature",
+      "note": "针对原始请求体验证支付签名"
+    },
+    {
+      "evidence_id": "def-process",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 7,
+      "line_end": 36,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "definition",
+      "symbol_id": "processPaymentWebhook",
+      "note": "核对订单和事件，按当前状态处理支付成功通知"
+    },
+    {
+      "evidence_id": "def-scan",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/reconcile/reconcile-worker.ts",
+      "line_start": 17,
+      "line_end": 36,
+      "content_sha256": "548237aa53bbe5ed800234e37f78fb33e0d7265d52c39fb14fc1e29f375f4b73",
+      "role": "definition",
+      "symbol_id": "reconcileExpiredPendingOrders",
+      "note": "筛出到期订单并逐单对账"
+    },
+    {
+      "evidence_id": "def-check",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/reconcile/reconcile-worker.ts",
+      "line_start": 38,
+      "line_end": 63,
+      "content_sha256": "548237aa53bbe5ed800234e37f78fb33e0d7265d52c39fb14fc1e29f375f4b73",
+      "role": "definition",
+      "symbol_id": "reconcileSinglePendingOrder",
+      "note": "反查支付状态，按结果补单、取消或延后"
+    },
+    {
+      "evidence_id": "def-insert",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/orders/order-store.ts",
+      "line_start": 6,
+      "line_end": 25,
+      "content_sha256": "4dc0adab0bc171c1e3a7f16c22759cdcc144b42cf50bccf5b73e9cccfaa43465",
+      "role": "definition",
+      "symbol_id": "insertPendingOrder",
+      "note": "保存待支付订单"
+    },
+    {
+      "evidence_id": "def-find",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/orders/order-store.ts",
+      "line_start": 28,
+      "line_end": 31,
+      "content_sha256": "4dc0adab0bc171c1e3a7f16c22759cdcc144b42cf50bccf5b73e9cccfaa43465",
+      "role": "definition",
+      "symbol_id": "findOrderRecordById",
+      "note": "按订单号查找订单快照"
+    },
+    {
+      "evidence_id": "def-transition",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/orders/order-store.ts",
+      "line_start": 38,
+      "line_end": 49,
+      "content_sha256": "4dc0adab0bc171c1e3a7f16c22759cdcc144b42cf50bccf5b73e9cccfaa43465",
+      "role": "definition",
+      "symbol_id": "transitionOrderRecordStatus",
+      "note": "仅在当前状态符合预期时更新订单"
+    },
+    {
+      "evidence_id": "def-list",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/orders/order-store.ts",
+      "line_start": 51,
+      "line_end": 59,
+      "content_sha256": "4dc0adab0bc171c1e3a7f16c22759cdcc144b42cf50bccf5b73e9cccfaa43465",
+      "role": "definition",
+      "symbol_id": "listExpiredPendingOrderRecords",
+      "note": "筛选已到期且仍待支付的订单"
+    },
+    {
+      "evidence_id": "def-claim",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/idempotency/idempotency-ledger.ts",
+      "line_start": 18,
+      "line_end": 35,
+      "content_sha256": "a557f81636108571813fd768e979c5e607089ca0bf2ea0ddb31ee01197c12271",
+      "role": "definition",
+      "symbol_id": "claimCheckoutIdempotencyKey",
+      "note": "按请求内容区分首次提交和幂等重放"
+    },
+    {
+      "evidence_id": "def-save",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/idempotency/idempotency-ledger.ts",
+      "line_start": 37,
+      "line_end": 45,
+      "content_sha256": "a557f81636108571813fd768e979c5e607089ca0bf2ea0ddb31ee01197c12271",
+      "role": "definition",
+      "symbol_id": "saveCheckoutIdempotencyResult",
+      "note": "保存同一幂等键的受理结果"
+    },
+    {
+      "evidence_id": "def-acquire",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/idempotency/idempotency-ledger.ts",
+      "line_start": 48,
+      "line_end": 52,
+      "content_sha256": "a557f81636108571813fd768e979c5e607089ca0bf2ea0ddb31ee01197c12271",
+      "role": "definition",
+      "symbol_id": "tryAcquireWebhookEventId",
+      "note": "登记事件编号并识别重复通知"
+    },
+    {
+      "evidence_id": "def-enqueue",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/outbox/event-outbox.ts",
+      "line_start": 6,
+      "line_end": 23,
+      "content_sha256": "3540997f78fe15d6bea383fbf03ec9a7144a73a4def97b08ce6ce0c8026aff65",
+      "role": "definition",
+      "symbol_id": "enqueueOrderFulfillmentEvent",
+      "note": "将订单履约事件写入发件箱"
+    },
+    {
+      "evidence_id": "def-events",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/outbox/event-outbox.ts",
+      "line_start": 25,
+      "line_end": 27,
+      "content_sha256": "3540997f78fe15d6bea383fbf03ec9a7144a73a4def97b08ce6ce0c8026aff65",
+      "role": "definition",
+      "symbol_id": "listPendingFulfillmentEvents",
+      "note": "列出尚未投递的履约事件"
+    },
+    {
+      "evidence_id": "def-charge",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/payment/payment-client.ts",
+      "line_start": 4,
+      "line_end": 15,
+      "content_sha256": "d8ea05f3e76ca7214c8ceedfced989c225edff485a146c5aed8ec2c5fcbb6eb6",
+      "role": "definition",
+      "symbol_id": "requestExternalPaymentCharge",
+      "note": "向注入的支付渠道发起扣款请求"
+    },
+    {
+      "evidence_id": "def-query",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/payment/payment-client.ts",
+      "line_start": 17,
+      "line_end": 27,
+      "content_sha256": "d8ea05f3e76ca7214c8ceedfced989c225edff485a146c5aed8ec2c5fcbb6eb6",
+      "role": "definition",
+      "symbol_id": "queryExternalPaymentStatus",
+      "note": "向支付渠道查询订单的支付结果"
+    },
+    {
+      "evidence_id": "def-port",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/payment/gateway-port.ts",
+      "line_start": 5,
+      "line_end": 8,
+      "content_sha256": "250a05ad7c9987ba167402230e209f480c2efa305b00131e7640a3395941e127",
+      "role": "declaration",
+      "symbol_id": "PaymentGatewayTransport",
+      "note": "声明支付请求和状态查询的外部契约"
+    },
+    {
+      "evidence_id": "site-create-checkout",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/orders/order-routes.ts",
+      "line_start": 42,
+      "line_end": 42,
+      "content_sha256": "a3aebaf65c2459acbdec7fc9f7c477996bc1fe634c00147da383db3680d60c2c",
+      "role": "callsite",
+      "symbol_id": "orchestrateOrderCheckout",
+      "note": "按幂等键受理订单，先预占库存并建单，再请求支付"
+    },
+    {
+      "evidence_id": "site-get-find",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/orders/order-routes.ts",
+      "line_start": 69,
+      "line_end": 69,
+      "content_sha256": "a3aebaf65c2459acbdec7fc9f7c477996bc1fe634c00147da383db3680d60c2c",
+      "role": "callsite",
+      "symbol_id": "findOrderRecordById",
+      "note": "按订单号查找订单快照"
+    },
+    {
+      "evidence_id": "site-webhook-verify",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/webhooks/webhook-handler.ts",
+      "line_start": 23,
+      "line_end": 23,
+      "content_sha256": "69d95f811b37ac1310f8d3f17fbaef9ad3603e90d17c3d72b672d2efee724892",
+      "role": "callsite",
+      "symbol_id": "verifyPaymentWebhookSignature",
+      "note": "针对原始请求体验证支付签名"
+    },
+    {
+      "evidence_id": "site-webhook-process",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/webhooks/webhook-handler.ts",
+      "line_start": 35,
+      "line_end": 35,
+      "content_sha256": "69d95f811b37ac1310f8d3f17fbaef9ad3603e90d17c3d72b672d2efee724892",
+      "role": "callsite",
+      "symbol_id": "processPaymentWebhook",
+      "note": "核对订单和事件，按当前状态处理支付成功通知"
+    },
+    {
+      "evidence_id": "site-tick-scan",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/scheduler/reconcile-scheduler.ts",
+      "line_start": 16,
+      "line_end": 16,
+      "content_sha256": "7e88f974869a925c35bec5cae540d850ccd601d04e4c0b5b8a36f8650ddb7c0c",
+      "role": "callsite",
+      "symbol_id": "reconcileExpiredPendingOrders",
+      "note": "筛出到期订单并逐单对账"
+    },
+    {
+      "evidence_id": "site-checkout-claim",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 16,
+      "line_end": 16,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "claimCheckoutIdempotencyKey",
+      "note": "按请求内容区分首次提交和幂等重放"
+    },
+    {
+      "evidence_id": "site-checkout-save",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 23,
+      "line_end": 23,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "saveCheckoutIdempotencyResult",
+      "note": "保存同一幂等键的受理结果"
+    },
+    {
+      "evidence_id": "site-checkout-save-2",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 36,
+      "line_end": 36,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "saveCheckoutIdempotencyResult",
+      "note": "保存同一幂等键的受理结果"
+    },
+    {
+      "evidence_id": "site-checkout-reserve",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 20,
+      "line_end": 20,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "reserveInventoryStock",
+      "note": "校验可用库存并登记预占"
+    },
+    {
+      "evidence_id": "site-checkout-charge",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 29,
+      "line_end": 32,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "requestExternalPaymentCharge",
+      "note": "向注入的支付渠道发起扣款请求"
+    },
+    {
+      "evidence_id": "site-checkout-insert",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/checkout/checkout-service.ts",
+      "line_start": 28,
+      "line_end": 28,
+      "content_sha256": "d187ad0419b42bbceb1fbda41712b6cee622ac0db97375a5393798647fbf0d80",
+      "role": "callsite",
+      "symbol_id": "insertPendingOrder",
+      "note": "保存待支付订单"
+    },
+    {
+      "evidence_id": "site-process-acquire",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 13,
+      "line_end": 13,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "tryAcquireWebhookEventId",
+      "note": "登记事件编号并识别重复通知"
+    },
+    {
+      "evidence_id": "site-process-find",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 9,
+      "line_end": 9,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "findOrderRecordById",
+      "note": "按订单号查找订单快照"
+    },
+    {
+      "evidence_id": "site-process-transition",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 18,
+      "line_end": 21,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "transitionOrderRecordStatus",
+      "note": "仅在当前状态符合预期时更新订单"
+    },
+    {
+      "evidence_id": "site-process-transition-2",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 25,
+      "line_end": 28,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "transitionOrderRecordStatus",
+      "note": "仅在当前状态符合预期时更新订单"
+    },
+    {
+      "evidence_id": "site-process-confirm",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 33,
+      "line_end": 33,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "confirmInventoryReservation",
+      "note": "将预占库存转为已确认"
+    },
+    {
+      "evidence_id": "site-process-enqueue",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 34,
+      "line_end": 34,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "enqueueOrderFulfillmentEvent",
+      "note": "将订单履约事件写入发件箱"
+    },
+    {
+      "evidence_id": "site-scan-list",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/reconcile/reconcile-worker.ts",
+      "line_start": 21,
+      "line_end": 21,
+      "content_sha256": "548237aa53bbe5ed800234e37f78fb33e0d7265d52c39fb14fc1e29f375f4b73",
+      "role": "callsite",
+      "symbol_id": "listExpiredPendingOrderRecords",
+      "note": "筛选已到期且仍待支付的订单"
+    },
+    {
+      "evidence_id": "site-check-query",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/reconcile/reconcile-worker.ts",
+      "line_start": 43,
+      "line_end": 43,
+      "content_sha256": "548237aa53bbe5ed800234e37f78fb33e0d7265d52c39fb14fc1e29f375f4b73",
+      "role": "callsite",
+      "symbol_id": "queryExternalPaymentStatus",
+      "note": "向支付渠道查询订单的支付结果"
+    },
+    {
+      "evidence_id": "site-check-confirm",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/reconcile/reconcile-worker.ts",
+      "line_start": 60,
+      "line_end": 60,
+      "content_sha256": "548237aa53bbe5ed800234e37f78fb33e0d7265d52c39fb14fc1e29f375f4b73",
+      "role": "callsite",
+      "symbol_id": "confirmInventoryReservation",
+      "note": "将预占库存转为已确认"
+    },
+    {
+      "evidence_id": "site-check-release",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/reconcile/reconcile-worker.ts",
+      "line_start": 56,
+      "line_end": 56,
+      "content_sha256": "548237aa53bbe5ed800234e37f78fb33e0d7265d52c39fb14fc1e29f375f4b73",
+      "role": "callsite",
+      "symbol_id": "releaseInventoryReservation",
+      "note": "归还已取消订单的预占数量"
+    },
+    {
+      "evidence_id": "site-check-enqueue",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/reconcile/reconcile-worker.ts",
+      "line_start": 61,
+      "line_end": 61,
+      "content_sha256": "548237aa53bbe5ed800234e37f78fb33e0d7265d52c39fb14fc1e29f375f4b73",
+      "role": "callsite",
+      "symbol_id": "enqueueOrderFulfillmentEvent",
+      "note": "将订单履约事件写入发件箱"
+    }
+  ],
+  "gaps": [
+    {
+      "gap_id": "gap-gateway",
+      "kind": "missing_implementation",
+      "question": "远端怎样扣款和重试，何时发送回调？",
+      "reason": "PaymentGatewayTransport 只定义请求和查询契约。",
+      "impact": "缺少远端支付实现，无法确定扣款、退避策略和回调周期。",
+      "suggested_action": "核对渠道实现与通知协议。",
+      "related_node_ids": ["comp-payment-gateway"],
+      "claim_ids": ["claim-comp-payment-gateway"],
+      "evidence_ids": ["def-port"]
+    },
+    {
+      "gap_id": "gap-outbox",
+      "kind": "missing_implementation",
+      "question": "谁负责消费发件箱里的履约事件？",
+      "reason": "示例仅写入和列出待投递事件。",
+      "impact": "发件箱缺少下游消费者和投递重试器，无法确认物流或短信送达。",
+      "suggested_action": "沿订单号检查消费端和重试任务。",
+      "related_node_ids": ["comp-event-outbox"],
+      "claim_ids": ["claim-comp-event-outbox"],
+      "evidence_ids": ["def-enqueue", "def-events"]
+    },
+    {
+      "gap_id": "gap-review",
+      "kind": "missing_implementation",
+      "question": "转入 MANUAL_REVIEW 后如何处理？",
+      "reason": "已取消订单收到支付成功通知后只记录待人工核查状态。",
+      "impact": "MANUAL_REVIEW 后的人工退款或放行流程未实现。",
+      "suggested_action": "核对人工审核记录和退款接口。",
+      "related_node_ids": ["comp-callback-processor", "comp-order-store"],
+      "claim_ids": ["claim-comp-callback-processor", "claim-comp-order-store"],
+      "evidence_ids": ["def-process", "def-transition"]
+    }
+  ],
+  "architecture": {
+    "node_ids": ["comp-http-api", "comp-webhook-ingress", "comp-reconcile-scheduler", "comp-checkout-orchestrator", "comp-inventory-service", "comp-callback-processor", "comp-reconcile-worker", "comp-order-store", "comp-idempotency-ledger", "comp-event-outbox", "comp-payment-gateway"],
+    "edge_ids": ["rel-api-orchestrator", "rel-api-orders", "rel-ingress-callback", "rel-scheduler-worker", "rel-orchestrator-ledger", "rel-orchestrator-stock", "rel-orchestrator-gateway", "rel-orchestrator-orders", "rel-callback-ledger", "rel-callback-orders", "rel-callback-stock", "rel-callback-outbox", "rel-worker-orders", "rel-worker-gateway", "rel-worker-stock", "rel-worker-outbox", "rel-timeout"]
+  },
+  "feature_catalog": {
+    "scope": "从订单请求、支付回调和定时扫描三个入口追踪本地履约状态。",
+    "groups": [
+      {
+        "label": "订单受理与查询",
+        "node_ids": ["feat-order-checkout", "feat-order-query"]
+      },
+      {
+        "label": "异步支付回调",
+        "node_ids": ["feat-payment-webhook"]
+      },
+      {
+        "label": "超时对账补偿",
+        "node_ids": ["feat-timeout-reconcile"]
+      }
+    ],
+    "readings": [
+      {
+        "node_id": "feat-order-checkout",
+        "entry": "客户提交商品、数量和幂等键。",
+        "outcome": "库存充足时生成待支付订单，重复请求可取回首次结果。",
+        "steps": [
+          {
+            "text": "校验请求，再按客户和幂等键检查是否已经受理。",
+            "evidence_ids": ["def-create", "def-checkout", "def-claim"]
+          },
+          {
+            "text": "按商品预占库存并计算金额，库存不足时记录拒单结果。",
+            "evidence_ids": ["def-reserve", "def-save"]
+          },
+          {
+            "text": "写入待支付订单，支付期限为 15 分钟。",
+            "evidence_ids": ["def-insert"]
+          },
+          {
+            "text": "请求渠道扣款。超时返回 UNKNOWN，保留订单和预占记录。",
+            "evidence_ids": ["def-charge", "def-checkout"]
+          },
+          {
+            "text": "保存受理结果，后续相同请求无需再次扣款。",
+            "evidence_ids": ["def-save", "def-claim"]
+          }
+        ],
+        "boundary": "扣款请求获受理或超时，订单都需等待到账确认。远端扣款过程未提供。"
+      },
+      {
+        "node_id": "feat-order-query",
+        "entry": "客户按订单号查询。",
+        "outcome": "读取当前订单快照，返回本地记录的履约进度。",
+        "steps": [
+          {
+            "text": "从查询请求取得订单号。",
+            "evidence_ids": ["def-get"]
+          },
+          {
+            "text": "按订单号查表，命中时返回独立副本。",
+            "evidence_ids": ["def-find"]
+          },
+          {
+            "text": "核对客户归属，返回订单状态。找不到订单或客户不符时返回 404。",
+            "evidence_ids": ["def-get"]
+          }
+        ],
+        "boundary": "只读本地订单状态，不反查支付渠道，也不包含物流明细。"
+      },
+      {
+        "node_id": "feat-payment-webhook",
+        "entry": "支付渠道送达支付成功通知。",
+        "outcome": "通过验签和防重后确认支付与库存，并写入待投递事件。",
+        "steps": [
+          {
+            "text": "用原始报文验签，拒绝签名不符的通知。",
+            "evidence_ids": ["def-webhook", "def-verify"]
+          },
+          {
+            "text": "核对订单与金额，已登记的事件直接返回。",
+            "evidence_ids": ["def-process", "def-find", "def-acquire"]
+          },
+          {
+            "text": "待支付订单转为 PAID。已取消订单遇到晚到通知则转入 MANUAL_REVIEW。",
+            "evidence_ids": ["def-transition", "def-process"]
+          },
+          {
+            "text": "核销库存预占，再写入履约事件。",
+            "evidence_ids": ["def-confirm", "def-enqueue"]
+          }
+        ],
+        "boundary": "发件箱只记录待投递事件，人工复核、退款与实际发货不在示例内。"
+      },
+      {
+        "node_id": "feat-timeout-reconcile",
+        "entry": "定时任务发起一轮对账。",
+        "outcome": "渠道确认支付则补单，关闭则取消释库，结果不明则延后。",
+        "steps": [
+          {
+            "text": "用本轮时间筛选到期且仍待支付的订单。",
+            "evidence_ids": ["def-tick", "def-scan", "def-list"]
+          },
+          {
+            "text": "逐单查询渠道状态，查询失败或仍在支付中则延后。",
+            "evidence_ids": ["def-check", "def-query"]
+          },
+          {
+            "text": "仅当订单仍待支付时更新状态，避免和回调重复处理。",
+            "evidence_ids": ["def-transition", "def-check"]
+          },
+          {
+            "text": "补单成功则确认库存并写入事件，确认关闭则释放库存。",
+            "evidence_ids": ["def-confirm", "def-enqueue", "def-release"]
+          }
+        ],
+        "boundary": "只处理到期待支付订单，渠道内部状态变更和履约消费过程不可见。"
+      }
+    ]
+  }
+}

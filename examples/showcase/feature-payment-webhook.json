@@ -1,0 +1,2252 @@
+{
+  "schema_version": "1.0",
+  "fictional": true,
+  "result_id": "result-payment-webhook",
+  "binding": {
+    "project_id": "project-showcase",
+    "feature_id": "feat-payment-webhook",
+    "scenario_id": "scenario-payment-webhook",
+    "question_revision_id": "question-payment-webhook",
+    "source_snapshot_id": "snapshot-showcase",
+    "run_id": "run-payment-webhook"
+  },
+  "provider": {
+    "provider_id": "demo",
+    "connection_id": "local-demo",
+    "adapter_version": "1.0.0-demo"
+  },
+  "summary": {
+    "text": "支付成功通知先验签，再核对金额并登记事件。只有成功把待支付订单改为已支付的一方可以核销库存、写入履约事件。",
+    "claim_ids": ["claim-webhook", "claim-verify", "claim-process", "claim-acquire", "claim-transition", "claim-confirm", "claim-enqueue"]
+  },
+  "coverage": {
+    "covered_scope": ["报文验签与金额核对", "事件防重与订单条件更新", "库存确认、履约事件和晚到通知"],
+    "unresolved_scope": ["MANUAL_REVIEW 后的人工退款或放行流程未实现。", "发件箱缺少下游消费者和投递重试器，无法确认物流或短信送达。"]
+  },
+  "nodes": [
+    {
+      "node_id": "webhook",
+      "kind": "function",
+      "label": "接收支付回调",
+      "description": "验签后解析支付通知并交给回调处理器。",
+      "inputs": [
+        {
+          "io_id": "webhook-rawbody",
+          "name": "rawBody",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "渠道发送的原始报文",
+          "claim_ids": ["claim-webhook"],
+          "evidence_ids": ["def-webhook"]
+        },
+        {
+          "io_id": "webhook-signature",
+          "name": "signature",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "请求头中的十六进制签名",
+          "claim_ids": ["claim-webhook"],
+          "evidence_ids": ["def-webhook"]
+        },
+        {
+          "io_id": "webhook-secret",
+          "name": "secret",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "渠道共享密钥",
+          "claim_ids": ["claim-webhook"],
+          "evidence_ids": ["def-webhook"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "webhook-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "Promise<number>",
+          "value_or_shape": null,
+          "description": "确认接收返回 204，拒绝时返回 400、401 或 422",
+          "claim_ids": ["claim-webhook"],
+          "evidence_ids": ["def-webhook"]
+        }
+      ],
+      "claim_ids": ["claim-webhook"],
+      "evidence_ids": ["def-webhook"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付异步回调与履约投递",
+        "label": "支付异步回调与履约投递",
+        "status": "source_supported",
+        "claim_ids": ["claim-webhook"],
+        "evidence_ids": ["def-webhook"]
+      },
+      "function_details": {
+        "symbol": "handlePaymentWebhookRequest",
+        "signature": "async function handlePaymentWebhookRequest(rawBody: string, signature: string, secret: string): Promise<number>",
+        "definition_evidence_id": "def-webhook",
+        "parameter_io_ids": ["webhook-rawbody", "webhook-signature", "webhook-secret"],
+        "return_io_ids": ["webhook-return"]
+      }
+    },
+    {
+      "node_id": "verify",
+      "kind": "function",
+      "label": "验证报文签名",
+      "description": "针对原始请求体验证支付签名。",
+      "inputs": [
+        {
+          "io_id": "verify-rawbody",
+          "name": "rawBody",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "渠道发送的原始报文",
+          "claim_ids": ["claim-verify"],
+          "evidence_ids": ["def-verify"]
+        },
+        {
+          "io_id": "verify-signature",
+          "name": "signature",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "请求头中的十六进制签名",
+          "claim_ids": ["claim-verify"],
+          "evidence_ids": ["def-verify"]
+        },
+        {
+          "io_id": "verify-secret",
+          "name": "secret",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "渠道共享密钥",
+          "claim_ids": ["claim-verify"],
+          "evidence_ids": ["def-verify"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "verify-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "Promise<boolean>",
+          "value_or_shape": null,
+          "description": "签名是否有效",
+          "claim_ids": ["claim-verify"],
+          "evidence_ids": ["def-verify"]
+        }
+      ],
+      "claim_ids": ["claim-verify"],
+      "evidence_ids": ["def-verify"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付异步回调与履约投递",
+        "label": "支付异步回调与履约投递",
+        "status": "source_supported",
+        "claim_ids": ["claim-verify"],
+        "evidence_ids": ["def-verify"]
+      },
+      "function_details": {
+        "symbol": "verifyPaymentWebhookSignature",
+        "signature": "async function verifyPaymentWebhookSignature(rawBody: string, signature: string, secret: string): Promise<boolean>",
+        "definition_evidence_id": "def-verify",
+        "parameter_io_ids": ["verify-rawbody", "verify-signature", "verify-secret"],
+        "return_io_ids": ["verify-return"]
+      }
+    },
+    {
+      "node_id": "process",
+      "kind": "function",
+      "label": "处理到账通知",
+      "description": "核对订单和事件，按当前状态处理支付成功通知。",
+      "inputs": [
+        {
+          "io_id": "process-payload",
+          "name": "payload",
+          "availability": "specified",
+          "data_type": "WebhookPayload",
+          "value_or_shape": null,
+          "description": "已验签的支付成功事件",
+          "claim_ids": ["claim-process"],
+          "evidence_ids": ["def-process"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "process-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "WebhookResult",
+          "value_or_shape": null,
+          "description": "已履约、重复、订单无效或待人工核查",
+          "claim_ids": ["claim-process"],
+          "evidence_ids": ["def-process"]
+        }
+      ],
+      "claim_ids": ["claim-process"],
+      "evidence_ids": ["def-process"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付异步回调与履约投递",
+        "label": "支付异步回调与履约投递",
+        "status": "source_supported",
+        "claim_ids": ["claim-process"],
+        "evidence_ids": ["def-process"]
+      },
+      "function_details": {
+        "symbol": "processPaymentWebhook",
+        "signature": "function processPaymentWebhook(payload: WebhookPayload): WebhookResult",
+        "definition_evidence_id": "def-process",
+        "parameter_io_ids": ["process-payload"],
+        "return_io_ids": ["process-return"]
+      }
+    },
+    {
+      "node_id": "acquire",
+      "kind": "function",
+      "label": "登记事件编号",
+      "description": "登记事件编号并识别重复通知。",
+      "inputs": [
+        {
+          "io_id": "acquire-eventid",
+          "name": "eventId",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "渠道通知的唯一编号",
+          "claim_ids": ["claim-acquire"],
+          "evidence_ids": ["def-acquire"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "acquire-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "boolean",
+          "value_or_shape": null,
+          "description": "首次登记为 true，重复为 false",
+          "claim_ids": ["claim-acquire"],
+          "evidence_ids": ["def-acquire"]
+        }
+      ],
+      "claim_ids": ["claim-acquire"],
+      "evidence_ids": ["def-acquire"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付异步回调与履约投递",
+        "label": "支付异步回调与履约投递",
+        "status": "source_supported",
+        "claim_ids": ["claim-acquire"],
+        "evidence_ids": ["def-acquire"]
+      },
+      "function_details": {
+        "symbol": "tryAcquireWebhookEventId",
+        "signature": "function tryAcquireWebhookEventId(eventId: string): boolean",
+        "definition_evidence_id": "def-acquire",
+        "parameter_io_ids": ["acquire-eventid"],
+        "return_io_ids": ["acquire-return"]
+      }
+    },
+    {
+      "node_id": "transition",
+      "kind": "function",
+      "label": "按原状态更新订单",
+      "description": "仅在当前状态符合预期时更新订单。",
+      "inputs": [
+        {
+          "io_id": "transition-orderid",
+          "name": "orderId",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "订单唯一编号",
+          "claim_ids": ["claim-transition"],
+          "evidence_ids": ["def-transition"]
+        },
+        {
+          "io_id": "transition-change",
+          "name": "change",
+          "availability": "specified",
+          "data_type": "StatusChange",
+          "value_or_shape": null,
+          "description": "预期状态与目标状态",
+          "claim_ids": ["claim-transition"],
+          "evidence_ids": ["def-transition"]
+        },
+        {
+          "io_id": "transition-now",
+          "name": "now",
+          "availability": "specified",
+          "data_type": "number",
+          "value_or_shape": null,
+          "description": "当前时间，单位为毫秒",
+          "claim_ids": ["claim-transition"],
+          "evidence_ids": ["def-transition"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "transition-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "OrderRecord | undefined",
+          "value_or_shape": null,
+          "description": "更新后的订单快照，原状态不符时为 undefined",
+          "claim_ids": ["claim-transition"],
+          "evidence_ids": ["def-transition"]
+        }
+      ],
+      "claim_ids": ["claim-transition"],
+      "evidence_ids": ["def-transition"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付异步回调与履约投递",
+        "label": "支付异步回调与履约投递",
+        "status": "source_supported",
+        "claim_ids": ["claim-transition"],
+        "evidence_ids": ["def-transition"]
+      },
+      "function_details": {
+        "symbol": "transitionOrderRecordStatus",
+        "signature": "function transitionOrderRecordStatus(orderId: string, change: StatusChange, now: number): OrderRecord | undefined",
+        "definition_evidence_id": "def-transition",
+        "parameter_io_ids": ["transition-orderid", "transition-change", "transition-now"],
+        "return_io_ids": ["transition-return"]
+      }
+    },
+    {
+      "node_id": "confirm",
+      "kind": "function",
+      "label": "确认库存",
+      "description": "将预占库存转为已确认。",
+      "inputs": [
+        {
+          "io_id": "confirm-orderid",
+          "name": "orderId",
+          "availability": "specified",
+          "data_type": "string",
+          "value_or_shape": null,
+          "description": "订单唯一编号",
+          "claim_ids": ["claim-confirm"],
+          "evidence_ids": ["def-confirm"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "confirm-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "void",
+          "value_or_shape": null,
+          "description": "无返回值，已核销库存预占",
+          "claim_ids": ["claim-confirm"],
+          "evidence_ids": ["def-confirm"]
+        }
+      ],
+      "claim_ids": ["claim-confirm"],
+      "evidence_ids": ["def-confirm"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付异步回调与履约投递",
+        "label": "支付异步回调与履约投递",
+        "status": "source_supported",
+        "claim_ids": ["claim-confirm"],
+        "evidence_ids": ["def-confirm"]
+      },
+      "function_details": {
+        "symbol": "confirmInventoryReservation",
+        "signature": "function confirmInventoryReservation(orderId: string): void",
+        "definition_evidence_id": "def-confirm",
+        "parameter_io_ids": ["confirm-orderid"],
+        "return_io_ids": ["confirm-return"]
+      }
+    },
+    {
+      "node_id": "enqueue",
+      "kind": "function",
+      "label": "写入履约事件",
+      "description": "将订单履约事件写入发件箱。",
+      "inputs": [
+        {
+          "io_id": "enqueue-order",
+          "name": "order",
+          "availability": "specified",
+          "data_type": "OrderRecord",
+          "value_or_shape": null,
+          "description": "待处理的订单快照",
+          "claim_ids": ["claim-enqueue"],
+          "evidence_ids": ["def-enqueue"]
+        }
+      ],
+      "outputs": [
+        {
+          "io_id": "enqueue-return",
+          "name": "返回值",
+          "availability": "specified",
+          "data_type": "OutboxEvent",
+          "value_or_shape": null,
+          "description": "新建或已有的待投递事件",
+          "claim_ids": ["claim-enqueue"],
+          "evidence_ids": ["def-enqueue"]
+        }
+      ],
+      "claim_ids": ["claim-enqueue"],
+      "evidence_ids": ["def-enqueue"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付异步回调与履约投递",
+        "label": "支付异步回调与履约投递",
+        "status": "source_supported",
+        "claim_ids": ["claim-enqueue"],
+        "evidence_ids": ["def-enqueue"]
+      },
+      "function_details": {
+        "symbol": "enqueueOrderFulfillmentEvent",
+        "signature": "function enqueueOrderFulfillmentEvent(order: OrderRecord): OutboxEvent",
+        "definition_evidence_id": "def-enqueue",
+        "parameter_io_ids": ["enqueue-order"],
+        "return_io_ids": ["enqueue-return"]
+      }
+    },
+    {
+      "node_id": "invalid-signature",
+      "kind": "stage",
+      "label": "拒绝未通过验签的报文",
+      "description": "入口立即结束处理，不解析正文。返回 HTTP 401。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-invalid-signature"],
+      "evidence_ids": ["branch-invalid-signature", "def-verify", "def-webhook"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付异步回调与履约投递",
+        "label": "支付异步回调与履约投递",
+        "status": "source_supported",
+        "claim_ids": ["claim-invalid-signature"],
+        "evidence_ids": ["branch-invalid-signature", "def-verify", "def-webhook"]
+      }
+    },
+    {
+      "node_id": "invalid-order",
+      "kind": "stage",
+      "label": "拒绝无效到账通知",
+      "description": "跳过登记事件编号。返回 HTTP 422，订单保持原状。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-invalid-order"],
+      "evidence_ids": ["branch-invalid-order", "def-process", "def-find", "def-webhook"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付异步回调与履约投递",
+        "label": "支付异步回调与履约投递",
+        "status": "source_supported",
+        "claim_ids": ["claim-invalid-order"],
+        "evidence_ids": ["branch-invalid-order", "def-process", "def-find", "def-webhook"]
+      }
+    },
+    {
+      "node_id": "duplicate",
+      "kind": "stage",
+      "label": "忽略重复回调",
+      "description": "停止订单更新，不再触碰库存和发件箱。返回 HTTP 204。",
+      "inputs": [],
+      "outputs": [],
+      "claim_ids": ["claim-duplicate"],
+      "evidence_ids": ["branch-duplicate", "def-acquire", "def-process", "def-webhook"],
+      "execution_context": {
+        "kind": "caller",
+        "identity": "支付异步回调与履约投递",
+        "label": "支付异步回调与履约投递",
+        "status": "source_supported",
+        "claim_ids": ["claim-duplicate"],
+        "evidence_ids": ["branch-duplicate", "def-acquire", "def-process", "def-webhook"]
+      }
+    }
+  ],
+  "edges": [
+    {
+      "edge_id": "call-webhook-verify",
+      "kind": "execution_boundary",
+      "source_node_id": "webhook",
+      "target_node_id": "verify",
+      "label": "核验签名",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-webhook-verify"],
+      "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+    },
+    {
+      "edge_id": "return-webhook-verify",
+      "kind": "return",
+      "source_node_id": "verify",
+      "target_node_id": "webhook",
+      "label": "返回验证报文签名结果",
+      "status": "source_supported",
+      "claim_ids": ["claim-return-webhook-verify"],
+      "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+    },
+    {
+      "edge_id": "call-webhook-process",
+      "kind": "sync_call",
+      "source_node_id": "webhook",
+      "target_node_id": "process",
+      "label": "处理到账通知",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-webhook-process"],
+      "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+    },
+    {
+      "edge_id": "call-process-acquire",
+      "kind": "sync_call",
+      "source_node_id": "process",
+      "target_node_id": "acquire",
+      "label": "检查事件编号",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-process-acquire"],
+      "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+    },
+    {
+      "edge_id": "return-process-acquire",
+      "kind": "return",
+      "source_node_id": "acquire",
+      "target_node_id": "process",
+      "label": "返回登记事件编号结果",
+      "status": "source_supported",
+      "claim_ids": ["claim-return-process-acquire"],
+      "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"],
+      "related_call_edge_id": "call-process-acquire"
+    },
+    {
+      "edge_id": "call-process-transition-2",
+      "kind": "sync_call",
+      "source_node_id": "process",
+      "target_node_id": "transition",
+      "label": "确认订单已支付",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-process-transition-2"],
+      "evidence_ids": ["site-process-transition-2", "def-transition", "def-process"]
+    },
+    {
+      "edge_id": "call-process-confirm",
+      "kind": "sync_call",
+      "source_node_id": "process",
+      "target_node_id": "confirm",
+      "label": "确认库存扣减",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-process-confirm"],
+      "evidence_ids": ["site-process-confirm", "def-confirm", "def-process"]
+    },
+    {
+      "edge_id": "call-process-enqueue",
+      "kind": "sync_call",
+      "source_node_id": "process",
+      "target_node_id": "enqueue",
+      "label": "登记履约事件",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-process-enqueue"],
+      "evidence_ids": ["site-process-enqueue", "def-enqueue", "def-process"]
+    },
+    {
+      "edge_id": "return-webhook-process",
+      "kind": "return",
+      "source_node_id": "process",
+      "target_node_id": "webhook",
+      "label": "返回处理到账通知结果",
+      "status": "source_supported",
+      "claim_ids": ["claim-return-webhook-process"],
+      "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"],
+      "related_call_edge_id": "call-webhook-process"
+    },
+    {
+      "edge_id": "call-process-transition",
+      "kind": "sync_call",
+      "source_node_id": "process",
+      "target_node_id": "transition",
+      "label": "转入人工核查",
+      "status": "source_supported",
+      "claim_ids": ["claim-call-process-transition"],
+      "evidence_ids": ["site-process-transition", "def-transition", "def-process"]
+    },
+    {
+      "edge_id": "main-verify",
+      "kind": "control_flow",
+      "source_node_id": "webhook",
+      "target_node_id": "verify",
+      "label": "验证报文签名",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-verify"],
+      "evidence_ids": ["def-webhook", "site-webhook-verify", "def-verify"],
+      "flow_role": "main"
+    },
+    {
+      "edge_id": "main-process",
+      "kind": "control_flow",
+      "source_node_id": "verify",
+      "target_node_id": "process",
+      "label": "处理到账通知",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-process"],
+      "evidence_ids": ["def-verify", "site-webhook-process", "def-process", "def-webhook"],
+      "flow_role": "main",
+      "condition": "通知格式有效"
+    },
+    {
+      "edge_id": "main-acquire",
+      "kind": "control_flow",
+      "source_node_id": "process",
+      "target_node_id": "acquire",
+      "label": "登记事件编号",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-acquire"],
+      "evidence_ids": ["def-process", "site-process-acquire", "def-acquire"],
+      "flow_role": "main",
+      "condition": "订单与金额匹配"
+    },
+    {
+      "edge_id": "main-transition",
+      "kind": "control_flow",
+      "source_node_id": "acquire",
+      "target_node_id": "transition",
+      "label": "按原状态更新订单",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-transition"],
+      "evidence_ids": ["def-acquire", "site-process-transition-2", "def-transition", "def-process"],
+      "flow_role": "main",
+      "condition": "订单尚未取消"
+    },
+    {
+      "edge_id": "main-confirm",
+      "kind": "control_flow",
+      "source_node_id": "transition",
+      "target_node_id": "confirm",
+      "label": "确认库存",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-confirm"],
+      "evidence_ids": ["def-transition", "site-process-confirm", "def-confirm", "def-process"],
+      "flow_role": "main",
+      "condition": "订单更新成功"
+    },
+    {
+      "edge_id": "main-enqueue",
+      "kind": "control_flow",
+      "source_node_id": "confirm",
+      "target_node_id": "enqueue",
+      "label": "写入履约事件",
+      "status": "source_supported",
+      "claim_ids": ["claim-main-enqueue"],
+      "evidence_ids": ["def-confirm", "site-process-enqueue", "def-enqueue", "def-process"],
+      "flow_role": "main"
+    },
+    {
+      "edge_id": "stop-invalid-signature",
+      "kind": "control_flow",
+      "source_node_id": "verify",
+      "target_node_id": "invalid-signature",
+      "label": "拒绝未通过验签的报文",
+      "status": "source_supported",
+      "claim_ids": ["claim-stop-invalid-signature"],
+      "evidence_ids": ["branch-invalid-signature", "def-verify", "def-webhook"],
+      "flow_role": "exception",
+      "condition": "签名无效"
+    },
+    {
+      "edge_id": "stop-invalid-order",
+      "kind": "control_flow",
+      "source_node_id": "process",
+      "target_node_id": "invalid-order",
+      "label": "拒绝无效到账通知",
+      "status": "source_supported",
+      "claim_ids": ["claim-stop-invalid-order"],
+      "evidence_ids": ["branch-invalid-order", "def-process", "def-find", "def-webhook"],
+      "flow_role": "exception",
+      "condition": "订单缺失或金额不符"
+    },
+    {
+      "edge_id": "stop-duplicate",
+      "kind": "control_flow",
+      "source_node_id": "acquire",
+      "target_node_id": "duplicate",
+      "label": "忽略重复回调",
+      "status": "source_supported",
+      "claim_ids": ["claim-stop-duplicate"],
+      "evidence_ids": ["branch-duplicate", "def-acquire", "def-process", "def-webhook"],
+      "flow_role": "exception",
+      "condition": "事件编号已登记"
+    }
+  ],
+  "claims": [
+    {
+      "claim_id": "claim-webhook",
+      "statement": "验签后解析支付通知并交给回调处理器。",
+      "status": "source_supported",
+      "rationale": "可从 handlePaymentWebhookRequest 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-webhook"],
+      "targets": {
+        "node_ids": ["webhook"],
+        "edge_ids": [],
+        "io_ids": ["webhook-rawbody", "webhook-signature", "webhook-secret", "webhook-return"]
+      }
+    },
+    {
+      "claim_id": "claim-verify",
+      "statement": "针对原始请求体验证支付签名。",
+      "status": "source_supported",
+      "rationale": "可从 verifyPaymentWebhookSignature 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-verify"],
+      "targets": {
+        "node_ids": ["verify"],
+        "edge_ids": [],
+        "io_ids": ["verify-rawbody", "verify-signature", "verify-secret", "verify-return"]
+      }
+    },
+    {
+      "claim_id": "claim-process",
+      "statement": "核对订单和事件，按当前状态处理支付成功通知。",
+      "status": "source_supported",
+      "rationale": "可从 processPaymentWebhook 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-process"],
+      "targets": {
+        "node_ids": ["process"],
+        "edge_ids": [],
+        "io_ids": ["process-payload", "process-return"]
+      }
+    },
+    {
+      "claim_id": "claim-acquire",
+      "statement": "登记事件编号并识别重复通知。",
+      "status": "source_supported",
+      "rationale": "可从 tryAcquireWebhookEventId 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-acquire"],
+      "targets": {
+        "node_ids": ["acquire"],
+        "edge_ids": [],
+        "io_ids": ["acquire-eventid", "acquire-return"]
+      }
+    },
+    {
+      "claim_id": "claim-transition",
+      "statement": "仅在当前状态符合预期时更新订单。",
+      "status": "source_supported",
+      "rationale": "可从 transitionOrderRecordStatus 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-transition"],
+      "targets": {
+        "node_ids": ["transition"],
+        "edge_ids": [],
+        "io_ids": ["transition-orderid", "transition-change", "transition-now", "transition-return"]
+      }
+    },
+    {
+      "claim_id": "claim-confirm",
+      "statement": "将预占库存转为已确认。",
+      "status": "source_supported",
+      "rationale": "可从 confirmInventoryReservation 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-confirm"],
+      "targets": {
+        "node_ids": ["confirm"],
+        "edge_ids": [],
+        "io_ids": ["confirm-orderid", "confirm-return"]
+      }
+    },
+    {
+      "claim_id": "claim-enqueue",
+      "statement": "将订单履约事件写入发件箱。",
+      "status": "source_supported",
+      "rationale": "可从 enqueueOrderFulfillmentEvent 核对。",
+      "limitations": [],
+      "evidence_ids": ["def-enqueue"],
+      "targets": {
+        "node_ids": ["enqueue"],
+        "edge_ids": [],
+        "io_ids": ["enqueue-order", "enqueue-return"]
+      }
+    },
+    {
+      "claim_id": "claim-call-webhook-verify",
+      "statement": "用共享密钥核对原始报文的 HMAC。",
+      "status": "source_supported",
+      "rationale": "依据 verifyPaymentWebhookSignature、handlePaymentWebhookRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"],
+      "targets": {
+        "node_ids": ["webhook", "verify"],
+        "edge_ids": ["call-webhook-verify"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-return-webhook-verify",
+      "statement": "签名是否有效",
+      "status": "source_supported",
+      "rationale": "依据 verifyPaymentWebhookSignature、handlePaymentWebhookRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"],
+      "targets": {
+        "node_ids": ["verify", "webhook"],
+        "edge_ids": ["return-webhook-verify"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-webhook-process",
+      "statement": "传入已验证的支付事件。",
+      "status": "source_supported",
+      "rationale": "依据 processPaymentWebhook、handlePaymentWebhookRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"],
+      "targets": {
+        "node_ids": ["webhook", "process"],
+        "edge_ids": ["call-webhook-process"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-process-acquire",
+      "statement": "用渠道事件编号检查是否已登记。",
+      "status": "source_supported",
+      "rationale": "依据 tryAcquireWebhookEventId、processPaymentWebhook 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"],
+      "targets": {
+        "node_ids": ["process", "acquire"],
+        "edge_ids": ["call-process-acquire"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-return-process-acquire",
+      "statement": "首次登记为 true，重复为 false",
+      "status": "source_supported",
+      "rationale": "依据 tryAcquireWebhookEventId、processPaymentWebhook 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"],
+      "targets": {
+        "node_ids": ["acquire", "process"],
+        "edge_ids": ["return-process-acquire"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-process-transition-2",
+      "statement": "以 PAYMENT_PENDING 为预期状态，尝试改为 PAID。",
+      "status": "source_supported",
+      "rationale": "依据 transitionOrderRecordStatus、processPaymentWebhook 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-process-transition-2", "def-transition", "def-process"],
+      "targets": {
+        "node_ids": ["process", "transition"],
+        "edge_ids": ["call-process-transition-2"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-process-confirm",
+      "statement": "按订单号删除预占记录。",
+      "status": "source_supported",
+      "rationale": "依据 confirmInventoryReservation、processPaymentWebhook 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-process-confirm", "def-confirm", "def-process"],
+      "targets": {
+        "node_ids": ["process", "confirm"],
+        "edge_ids": ["call-process-confirm"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-process-enqueue",
+      "statement": "提交已支付订单，以订单号构造事件键。",
+      "status": "source_supported",
+      "rationale": "依据 enqueueOrderFulfillmentEvent、processPaymentWebhook 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-process-enqueue", "def-enqueue", "def-process"],
+      "targets": {
+        "node_ids": ["process", "enqueue"],
+        "edge_ids": ["call-process-enqueue"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-return-webhook-process",
+      "statement": "已履约、重复、订单无效或待人工核查",
+      "status": "source_supported",
+      "rationale": "依据 processPaymentWebhook、handlePaymentWebhookRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"],
+      "targets": {
+        "node_ids": ["process", "webhook"],
+        "edge_ids": ["return-webhook-process"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-call-process-transition",
+      "statement": "以 CANCELLED 为预期状态，转为 MANUAL_REVIEW。",
+      "status": "source_supported",
+      "rationale": "依据 transitionOrderRecordStatus、processPaymentWebhook 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["site-process-transition", "def-transition", "def-process"],
+      "targets": {
+        "node_ids": ["process", "transition"],
+        "edge_ids": ["call-process-transition"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-verify",
+      "statement": "接收支付回调后，用共享密钥核对原始报文的 HMAC。",
+      "status": "source_supported",
+      "rationale": "依据 handlePaymentWebhookRequest、verifyPaymentWebhookSignature 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-webhook", "site-webhook-verify", "def-verify"],
+      "targets": {
+        "node_ids": ["webhook", "verify"],
+        "edge_ids": ["main-verify"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-process",
+      "statement": "验证报文签名后，传入已验证的支付事件。",
+      "status": "source_supported",
+      "rationale": "依据 verifyPaymentWebhookSignature、processPaymentWebhook、handlePaymentWebhookRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-verify", "site-webhook-process", "def-process", "def-webhook"],
+      "targets": {
+        "node_ids": ["verify", "process"],
+        "edge_ids": ["main-process"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-acquire",
+      "statement": "处理到账通知后，用渠道事件编号检查是否已登记。",
+      "status": "source_supported",
+      "rationale": "依据 processPaymentWebhook、tryAcquireWebhookEventId 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-process", "site-process-acquire", "def-acquire"],
+      "targets": {
+        "node_ids": ["process", "acquire"],
+        "edge_ids": ["main-acquire"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-transition",
+      "statement": "登记事件编号后，以 PAYMENT_PENDING 为预期状态，尝试改为 PAID。",
+      "status": "source_supported",
+      "rationale": "依据 tryAcquireWebhookEventId、transitionOrderRecordStatus、processPaymentWebhook 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-acquire", "site-process-transition-2", "def-transition", "def-process"],
+      "targets": {
+        "node_ids": ["acquire", "transition"],
+        "edge_ids": ["main-transition"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-confirm",
+      "statement": "按原状态更新订单后，按订单号删除预占记录。",
+      "status": "source_supported",
+      "rationale": "依据 transitionOrderRecordStatus、confirmInventoryReservation、processPaymentWebhook 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-transition", "site-process-confirm", "def-confirm", "def-process"],
+      "targets": {
+        "node_ids": ["transition", "confirm"],
+        "edge_ids": ["main-confirm"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-main-enqueue",
+      "statement": "确认库存后，提交已支付订单，以订单号构造事件键。",
+      "status": "source_supported",
+      "rationale": "依据 confirmInventoryReservation、enqueueOrderFulfillmentEvent、processPaymentWebhook 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["def-confirm", "site-process-enqueue", "def-enqueue", "def-process"],
+      "targets": {
+        "node_ids": ["confirm", "enqueue"],
+        "edge_ids": ["main-enqueue"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-invalid-signature",
+      "statement": "入口立即结束处理，不解析正文。返回 HTTP 401。",
+      "status": "source_supported",
+      "rationale": "可从 handlePaymentWebhookRequest、verifyPaymentWebhookSignature 核对。",
+      "limitations": [],
+      "evidence_ids": ["branch-invalid-signature", "def-verify", "def-webhook"],
+      "targets": {
+        "node_ids": ["invalid-signature"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-stop-invalid-signature",
+      "statement": "签名无效时，入口立即结束处理，不解析正文。返回 HTTP 401。",
+      "status": "source_supported",
+      "rationale": "依据 handlePaymentWebhookRequest、verifyPaymentWebhookSignature 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["branch-invalid-signature", "def-verify", "def-webhook"],
+      "targets": {
+        "node_ids": ["verify", "invalid-signature"],
+        "edge_ids": ["stop-invalid-signature"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-invalid-order",
+      "statement": "跳过登记事件编号。返回 HTTP 422，订单保持原状。",
+      "status": "source_supported",
+      "rationale": "可从 processPaymentWebhook、findOrderRecordById、handlePaymentWebhookRequest 核对。",
+      "limitations": [],
+      "evidence_ids": ["branch-invalid-order", "def-process", "def-find", "def-webhook"],
+      "targets": {
+        "node_ids": ["invalid-order"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-stop-invalid-order",
+      "statement": "订单缺失或金额不符时，跳过登记事件编号。返回 HTTP 422，订单保持原状。",
+      "status": "source_supported",
+      "rationale": "依据 processPaymentWebhook、findOrderRecordById、handlePaymentWebhookRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["branch-invalid-order", "def-process", "def-find", "def-webhook"],
+      "targets": {
+        "node_ids": ["process", "invalid-order"],
+        "edge_ids": ["stop-invalid-order"],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-duplicate",
+      "statement": "停止订单更新，不再触碰库存和发件箱。返回 HTTP 204。",
+      "status": "source_supported",
+      "rationale": "可从 processPaymentWebhook、tryAcquireWebhookEventId、handlePaymentWebhookRequest 核对。",
+      "limitations": [],
+      "evidence_ids": ["branch-duplicate", "def-acquire", "def-process", "def-webhook"],
+      "targets": {
+        "node_ids": ["duplicate"],
+        "edge_ids": [],
+        "io_ids": []
+      }
+    },
+    {
+      "claim_id": "claim-stop-duplicate",
+      "statement": "事件编号已登记时，停止订单更新，不再触碰库存和发件箱。返回 HTTP 204。",
+      "status": "source_supported",
+      "rationale": "依据 processPaymentWebhook、tryAcquireWebhookEventId、handlePaymentWebhookRequest 的调用或分支。",
+      "limitations": [],
+      "evidence_ids": ["branch-duplicate", "def-acquire", "def-process", "def-webhook"],
+      "targets": {
+        "node_ids": ["acquire", "duplicate"],
+        "edge_ids": ["stop-duplicate"],
+        "io_ids": []
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "evidence_id": "def-webhook",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/webhooks/webhook-handler.ts",
+      "line_start": 18,
+      "line_end": 38,
+      "content_sha256": "69d95f811b37ac1310f8d3f17fbaef9ad3603e90d17c3d72b672d2efee724892",
+      "role": "definition",
+      "symbol_id": "handlePaymentWebhookRequest",
+      "note": "验签后解析支付通知并交给回调处理器"
+    },
+    {
+      "evidence_id": "def-verify",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/signature-verifier.ts",
+      "line_start": 5,
+      "line_end": 26,
+      "content_sha256": "0e6a3a896db471f85ae5c59c7ccfafc6311cbd74760f2b9273879314e84c0eb7",
+      "role": "definition",
+      "symbol_id": "verifyPaymentWebhookSignature",
+      "note": "针对原始请求体验证支付签名"
+    },
+    {
+      "evidence_id": "def-process",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 7,
+      "line_end": 36,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "definition",
+      "symbol_id": "processPaymentWebhook",
+      "note": "核对订单和事件，按当前状态处理支付成功通知"
+    },
+    {
+      "evidence_id": "def-acquire",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/idempotency/idempotency-ledger.ts",
+      "line_start": 48,
+      "line_end": 52,
+      "content_sha256": "a557f81636108571813fd768e979c5e607089ca0bf2ea0ddb31ee01197c12271",
+      "role": "definition",
+      "symbol_id": "tryAcquireWebhookEventId",
+      "note": "登记事件编号并识别重复通知"
+    },
+    {
+      "evidence_id": "def-transition",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/orders/order-store.ts",
+      "line_start": 38,
+      "line_end": 49,
+      "content_sha256": "4dc0adab0bc171c1e3a7f16c22759cdcc144b42cf50bccf5b73e9cccfaa43465",
+      "role": "definition",
+      "symbol_id": "transitionOrderRecordStatus",
+      "note": "仅在当前状态符合预期时更新订单"
+    },
+    {
+      "evidence_id": "def-confirm",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/inventory/inventory-service.ts",
+      "line_start": 39,
+      "line_end": 41,
+      "content_sha256": "d4fd2fa3571672f0cc5cbccd111eb986c3ba1f994ce32f6e7588071bfdaa4c98",
+      "role": "definition",
+      "symbol_id": "confirmInventoryReservation",
+      "note": "将预占库存转为已确认"
+    },
+    {
+      "evidence_id": "def-enqueue",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/outbox/event-outbox.ts",
+      "line_start": 6,
+      "line_end": 23,
+      "content_sha256": "3540997f78fe15d6bea383fbf03ec9a7144a73a4def97b08ce6ce0c8026aff65",
+      "role": "definition",
+      "symbol_id": "enqueueOrderFulfillmentEvent",
+      "note": "将订单履约事件写入发件箱"
+    },
+    {
+      "evidence_id": "site-webhook-verify",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/webhooks/webhook-handler.ts",
+      "line_start": 23,
+      "line_end": 23,
+      "content_sha256": "69d95f811b37ac1310f8d3f17fbaef9ad3603e90d17c3d72b672d2efee724892",
+      "role": "callsite",
+      "symbol_id": "verifyPaymentWebhookSignature",
+      "note": "针对原始请求体验证支付签名"
+    },
+    {
+      "evidence_id": "site-webhook-process",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/webhooks/webhook-handler.ts",
+      "line_start": 35,
+      "line_end": 35,
+      "content_sha256": "69d95f811b37ac1310f8d3f17fbaef9ad3603e90d17c3d72b672d2efee724892",
+      "role": "callsite",
+      "symbol_id": "processPaymentWebhook",
+      "note": "核对订单和事件，按当前状态处理支付成功通知"
+    },
+    {
+      "evidence_id": "site-process-find",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 9,
+      "line_end": 9,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "findOrderRecordById",
+      "note": "按订单号查找订单快照"
+    },
+    {
+      "evidence_id": "def-find",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/storage/orders/order-store.ts",
+      "line_start": 28,
+      "line_end": 31,
+      "content_sha256": "4dc0adab0bc171c1e3a7f16c22759cdcc144b42cf50bccf5b73e9cccfaa43465",
+      "role": "definition",
+      "symbol_id": "findOrderRecordById",
+      "note": "按订单号查找订单快照"
+    },
+    {
+      "evidence_id": "site-process-acquire",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 13,
+      "line_end": 13,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "tryAcquireWebhookEventId",
+      "note": "登记事件编号并识别重复通知"
+    },
+    {
+      "evidence_id": "site-process-transition-2",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 25,
+      "line_end": 28,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "transitionOrderRecordStatus",
+      "note": "仅在当前状态符合预期时更新订单"
+    },
+    {
+      "evidence_id": "site-process-confirm",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 33,
+      "line_end": 33,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "confirmInventoryReservation",
+      "note": "将预占库存转为已确认"
+    },
+    {
+      "evidence_id": "site-process-enqueue",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 34,
+      "line_end": 34,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "enqueueOrderFulfillmentEvent",
+      "note": "将订单履约事件写入发件箱"
+    },
+    {
+      "evidence_id": "site-process-transition",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 18,
+      "line_end": 21,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "callsite",
+      "symbol_id": "transitionOrderRecordStatus",
+      "note": "仅在当前状态符合预期时更新订单"
+    },
+    {
+      "evidence_id": "branch-invalid-signature",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/api/webhooks/webhook-handler.ts",
+      "line_start": 24,
+      "line_end": 24,
+      "content_sha256": "69d95f811b37ac1310f8d3f17fbaef9ad3603e90d17c3d72b672d2efee724892",
+      "role": "context",
+      "symbol_id": "handlePaymentWebhookRequest",
+      "note": "签名无效时，入口立即结束处理，不解析正文。"
+    },
+    {
+      "evidence_id": "branch-invalid-order",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 10,
+      "line_end": 10,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "context",
+      "symbol_id": "processPaymentWebhook",
+      "note": "订单缺失或金额不符时，跳过登记事件编号。"
+    },
+    {
+      "evidence_id": "branch-duplicate",
+      "source_snapshot_id": "snapshot-showcase",
+      "path": "src/callback/callback-processor.ts",
+      "line_start": 13,
+      "line_end": 13,
+      "content_sha256": "48169aac1f84d70b531b40f8d05bc1aa59cb1ce63d140f0b6b63c3eaac15fe41",
+      "role": "context",
+      "symbol_id": "processPaymentWebhook",
+      "note": "事件编号已登记时，停止订单更新，不再触碰库存和发件箱。"
+    }
+  ],
+  "gaps": [
+    {
+      "gap_id": "gap-review",
+      "kind": "missing_implementation",
+      "question": "转入 MANUAL_REVIEW 后如何处理？",
+      "reason": "已取消订单收到支付成功通知后只记录待人工核查状态。",
+      "impact": "MANUAL_REVIEW 后的人工退款或放行流程未实现。",
+      "suggested_action": "核对人工审核记录和退款接口。",
+      "related_node_ids": ["process", "transition"],
+      "claim_ids": ["claim-process", "claim-transition"],
+      "evidence_ids": ["def-process", "def-transition"]
+    },
+    {
+      "gap_id": "gap-outbox",
+      "kind": "missing_implementation",
+      "question": "谁负责消费发件箱里的履约事件？",
+      "reason": "示例仅写入和列出待投递事件。",
+      "impact": "发件箱缺少下游消费者和投递重试器，无法确认物流或短信送达。",
+      "suggested_action": "沿订单号检查消费端和重试任务。",
+      "related_node_ids": ["enqueue"],
+      "claim_ids": ["claim-enqueue"],
+      "evidence_ids": ["def-enqueue"]
+    }
+  ],
+  "function_walkthroughs": [
+    {
+      "id": "paid",
+      "label": "到账并登记履约",
+      "trigger": "渠道首次通知支付成功。",
+      "entry_node_id": "webhook",
+      "boundary": "到发件箱写入为止，物流与短信消费端未提供。",
+      "evidence_ids": ["def-webhook", "site-webhook-verify", "def-verify", "site-webhook-process", "def-process", "site-process-find", "def-find", "site-process-acquire", "def-acquire", "site-process-transition-2", "def-transition", "site-process-confirm", "def-confirm", "site-process-enqueue", "def-enqueue"],
+      "steps": [
+        {
+          "id": "paid.1",
+          "kind": "entry",
+          "from_node_id": null,
+          "to_node_id": "webhook",
+          "text": "接收支付通知",
+          "input": "保留渠道原始报文和签名。",
+          "output": "验签前不解析或改写正文。",
+          "condition": "",
+          "evidence_ids": ["def-webhook"]
+        },
+        {
+          "id": "paid.2",
+          "kind": "dispatch",
+          "from_node_id": "webhook",
+          "to_node_id": "verify",
+          "text": "核验签名",
+          "input": "用共享密钥核对原始报文的 HMAC。",
+          "output": "由 Web Crypto 异步验证签名。",
+          "condition": "",
+          "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+        },
+        {
+          "id": "paid.3",
+          "kind": "return",
+          "from_node_id": "verify",
+          "to_node_id": "webhook",
+          "text": "确认报文可信",
+          "input": "检查验签结果。",
+          "output": "允许解析 JSON。",
+          "condition": "签名有效",
+          "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+        },
+        {
+          "id": "paid.4",
+          "kind": "work",
+          "from_node_id": "webhook",
+          "to_node_id": "webhook",
+          "text": "识别到账事件",
+          "input": "校验事件类型、事件编号、订单号与金额。",
+          "output": "提取支付成功通知。",
+          "condition": "",
+          "evidence_ids": ["def-webhook"]
+        },
+        {
+          "id": "paid.5",
+          "kind": "call",
+          "from_node_id": "webhook",
+          "to_node_id": "process",
+          "text": "处理到账通知",
+          "input": "传入已验证的支付事件。",
+          "output": "取得待核对的订单号和实付金额。",
+          "condition": "通知格式有效",
+          "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+        },
+        {
+          "id": "paid.6",
+          "kind": "work",
+          "from_node_id": "process",
+          "to_node_id": "process",
+          "text": "核对订单金额",
+          "input": "按订单号读取本地快照并比较金额。",
+          "output": "订单存在，实付金额与应付金额一致。",
+          "condition": "",
+          "evidence_ids": ["site-process-find", "def-find", "def-process"]
+        },
+        {
+          "id": "paid.7",
+          "kind": "call",
+          "from_node_id": "process",
+          "to_node_id": "acquire",
+          "text": "检查事件编号",
+          "input": "用渠道事件编号检查是否已登记。",
+          "output": "区分首次通知和重复投递。",
+          "condition": "订单与金额匹配",
+          "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+        },
+        {
+          "id": "paid.8",
+          "kind": "return",
+          "from_node_id": "acquire",
+          "to_node_id": "process",
+          "text": "登记新事件",
+          "input": "将新事件编号加入已处理集合。",
+          "output": "可以尝试修改订单状态。",
+          "condition": "首次收到该事件",
+          "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+        },
+        {
+          "id": "paid.9",
+          "kind": "call",
+          "from_node_id": "process",
+          "to_node_id": "transition",
+          "text": "确认订单已支付",
+          "input": "以 PAYMENT_PENDING 为预期状态，尝试改为 PAID。",
+          "output": "更新成功才取得已支付快照。",
+          "condition": "订单尚未取消",
+          "evidence_ids": ["site-process-transition-2", "def-transition", "def-process"]
+        },
+        {
+          "id": "paid.10",
+          "kind": "call",
+          "from_node_id": "process",
+          "to_node_id": "confirm",
+          "text": "确认库存扣减",
+          "input": "按订单号删除预占记录。",
+          "output": "预占时已扣可售量，无需二次扣减。",
+          "condition": "订单更新成功",
+          "evidence_ids": ["site-process-confirm", "def-confirm", "def-process"]
+        },
+        {
+          "id": "paid.11",
+          "kind": "call",
+          "from_node_id": "process",
+          "to_node_id": "enqueue",
+          "text": "登记履约事件",
+          "input": "提交已支付订单，以订单号构造事件键。",
+          "output": "生成一条待投递的 order.paid 事件。",
+          "condition": "",
+          "evidence_ids": ["site-process-enqueue", "def-enqueue", "def-process"]
+        },
+        {
+          "id": "paid.12",
+          "kind": "return",
+          "from_node_id": "process",
+          "to_node_id": "webhook",
+          "text": "确认接收",
+          "input": "回调处理器返回 fulfilled。",
+          "output": "入口以 HTTP 204 应答渠道。",
+          "condition": "",
+          "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+        }
+      ]
+    },
+    {
+      "id": "duplicate-event",
+      "label": "重复通知",
+      "trigger": "渠道再次投递同一事件。",
+      "entry_node_id": "webhook",
+      "boundary": "重复通知不会再次写入履约事件。",
+      "evidence_ids": ["def-webhook", "site-webhook-verify", "def-verify", "site-webhook-process", "def-process", "site-process-find", "def-find", "site-process-acquire", "def-acquire"],
+      "steps": [
+        {
+          "id": "duplicate-event.1",
+          "kind": "entry",
+          "from_node_id": null,
+          "to_node_id": "webhook",
+          "text": "接收支付通知",
+          "input": "保留渠道原始报文和签名。",
+          "output": "验签前不解析或改写正文。",
+          "condition": "",
+          "evidence_ids": ["def-webhook"]
+        },
+        {
+          "id": "duplicate-event.2",
+          "kind": "dispatch",
+          "from_node_id": "webhook",
+          "to_node_id": "verify",
+          "text": "核验签名",
+          "input": "用共享密钥核对原始报文的 HMAC。",
+          "output": "由 Web Crypto 异步验证签名。",
+          "condition": "",
+          "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+        },
+        {
+          "id": "duplicate-event.3",
+          "kind": "return",
+          "from_node_id": "verify",
+          "to_node_id": "webhook",
+          "text": "确认报文可信",
+          "input": "检查验签结果。",
+          "output": "允许解析 JSON。",
+          "condition": "签名有效",
+          "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+        },
+        {
+          "id": "duplicate-event.4",
+          "kind": "work",
+          "from_node_id": "webhook",
+          "to_node_id": "webhook",
+          "text": "识别到账事件",
+          "input": "校验事件类型、事件编号、订单号与金额。",
+          "output": "提取支付成功通知。",
+          "condition": "",
+          "evidence_ids": ["def-webhook"]
+        },
+        {
+          "id": "duplicate-event.5",
+          "kind": "call",
+          "from_node_id": "webhook",
+          "to_node_id": "process",
+          "text": "处理到账通知",
+          "input": "传入已验证的支付事件。",
+          "output": "取得待核对的订单号和实付金额。",
+          "condition": "通知格式有效",
+          "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+        },
+        {
+          "id": "duplicate-event.6",
+          "kind": "work",
+          "from_node_id": "process",
+          "to_node_id": "process",
+          "text": "核对订单金额",
+          "input": "按订单号读取本地快照并比较金额。",
+          "output": "订单存在，实付金额与应付金额一致。",
+          "condition": "",
+          "evidence_ids": ["site-process-find", "def-find", "def-process"]
+        },
+        {
+          "id": "duplicate-event.7",
+          "kind": "call",
+          "from_node_id": "process",
+          "to_node_id": "acquire",
+          "text": "检查事件编号",
+          "input": "用渠道事件编号检查是否已登记。",
+          "output": "区分首次通知和重复投递。",
+          "condition": "订单与金额匹配",
+          "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+        },
+        {
+          "id": "duplicate-event.8",
+          "kind": "return",
+          "from_node_id": "acquire",
+          "to_node_id": "process",
+          "text": "识别重复事件",
+          "input": "账本已经保存该事件编号。",
+          "output": "返回 false，停止处理。",
+          "condition": "事件已登记",
+          "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+        },
+        {
+          "id": "duplicate-event.9",
+          "kind": "return",
+          "from_node_id": "process",
+          "to_node_id": "webhook",
+          "text": "应答已处理",
+          "input": "直接返回 duplicate。",
+          "output": "入口返回 HTTP 204，无需重发。",
+          "condition": "",
+          "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+        }
+      ]
+    },
+    {
+      "id": "late",
+      "label": "取消后收到支付",
+      "trigger": "订单已经取消，随后收到支付成功通知。",
+      "entry_node_id": "webhook",
+      "boundary": "人工退款或放行需要另外处理。",
+      "evidence_ids": ["def-webhook", "site-webhook-verify", "def-verify", "site-webhook-process", "def-process", "site-process-find", "def-find", "site-process-acquire", "def-acquire", "site-process-transition", "def-transition"],
+      "steps": [
+        {
+          "id": "late.1",
+          "kind": "entry",
+          "from_node_id": null,
+          "to_node_id": "webhook",
+          "text": "接收支付通知",
+          "input": "保留渠道原始报文和签名。",
+          "output": "验签前不解析或改写正文。",
+          "condition": "",
+          "evidence_ids": ["def-webhook"]
+        },
+        {
+          "id": "late.2",
+          "kind": "dispatch",
+          "from_node_id": "webhook",
+          "to_node_id": "verify",
+          "text": "核验签名",
+          "input": "用共享密钥核对原始报文的 HMAC。",
+          "output": "由 Web Crypto 异步验证签名。",
+          "condition": "",
+          "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+        },
+        {
+          "id": "late.3",
+          "kind": "return",
+          "from_node_id": "verify",
+          "to_node_id": "webhook",
+          "text": "确认报文可信",
+          "input": "检查验签结果。",
+          "output": "允许解析 JSON。",
+          "condition": "签名有效",
+          "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+        },
+        {
+          "id": "late.4",
+          "kind": "work",
+          "from_node_id": "webhook",
+          "to_node_id": "webhook",
+          "text": "识别到账事件",
+          "input": "校验事件类型、事件编号、订单号与金额。",
+          "output": "提取支付成功通知。",
+          "condition": "",
+          "evidence_ids": ["def-webhook"]
+        },
+        {
+          "id": "late.5",
+          "kind": "call",
+          "from_node_id": "webhook",
+          "to_node_id": "process",
+          "text": "处理到账通知",
+          "input": "传入已验证的支付事件。",
+          "output": "取得待核对的订单号和实付金额。",
+          "condition": "通知格式有效",
+          "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+        },
+        {
+          "id": "late.6",
+          "kind": "work",
+          "from_node_id": "process",
+          "to_node_id": "process",
+          "text": "核对订单金额",
+          "input": "按订单号读取本地快照并比较金额。",
+          "output": "订单存在，实付金额与应付金额一致。",
+          "condition": "",
+          "evidence_ids": ["site-process-find", "def-find", "def-process"]
+        },
+        {
+          "id": "late.7",
+          "kind": "call",
+          "from_node_id": "process",
+          "to_node_id": "acquire",
+          "text": "检查事件编号",
+          "input": "用渠道事件编号检查是否已登记。",
+          "output": "区分首次通知和重复投递。",
+          "condition": "订单与金额匹配",
+          "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+        },
+        {
+          "id": "late.8",
+          "kind": "return",
+          "from_node_id": "acquire",
+          "to_node_id": "process",
+          "text": "登记新事件",
+          "input": "将新事件编号加入已处理集合。",
+          "output": "可以尝试修改订单状态。",
+          "condition": "首次收到该事件",
+          "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+        },
+        {
+          "id": "late.9",
+          "kind": "call",
+          "from_node_id": "process",
+          "to_node_id": "transition",
+          "text": "转入人工核查",
+          "input": "以 CANCELLED 为预期状态，转为 MANUAL_REVIEW。",
+          "output": "保留冲突状态，不恢复预占也不发货。",
+          "condition": "订单已取消",
+          "evidence_ids": ["site-process-transition", "def-transition", "def-process"]
+        },
+        {
+          "id": "late.10",
+          "kind": "return",
+          "from_node_id": "process",
+          "to_node_id": "webhook",
+          "text": "应答已登记",
+          "input": "回调处理器返回 manual_review。",
+          "output": "入口返回 HTTP 204，后续由人工处理。",
+          "condition": "",
+          "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+        }
+      ]
+    }
+  ],
+  "reading_guide": {
+    "steps": [
+      {
+        "id": "paid.1",
+        "title": "接收支付通知",
+        "actor": "回调入口",
+        "text": "保留渠道原始报文和签名。",
+        "outcome": "验签前不解析或改写正文。",
+        "detail": "",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["def-webhook"]
+      },
+      {
+        "id": "paid.2",
+        "title": "核验签名",
+        "actor": "签名校验",
+        "text": "用共享密钥核对原始报文的 HMAC。",
+        "outcome": "由 Web Crypto 异步验证签名。",
+        "detail": "",
+        "node_ids": ["verify"],
+        "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+      },
+      {
+        "id": "paid.3",
+        "title": "确认报文可信",
+        "actor": "回调入口",
+        "text": "检查验签结果。",
+        "outcome": "允许解析 JSON。",
+        "detail": "签名有效",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+      },
+      {
+        "id": "paid.4",
+        "title": "识别到账事件",
+        "actor": "回调入口",
+        "text": "校验事件类型、事件编号、订单号与金额。",
+        "outcome": "提取支付成功通知。",
+        "detail": "",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["def-webhook"]
+      },
+      {
+        "id": "paid.5",
+        "title": "处理到账通知",
+        "actor": "回调处理",
+        "text": "传入已验证的支付事件。",
+        "outcome": "取得待核对的订单号和实付金额。",
+        "detail": "通知格式有效",
+        "node_ids": ["process"],
+        "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+      },
+      {
+        "id": "paid.6",
+        "title": "核对订单金额",
+        "actor": "回调处理",
+        "text": "按订单号读取本地快照并比较金额。",
+        "outcome": "订单存在，实付金额与应付金额一致。",
+        "detail": "",
+        "node_ids": ["process"],
+        "evidence_ids": ["site-process-find", "def-find", "def-process"]
+      },
+      {
+        "id": "paid.7",
+        "title": "检查事件编号",
+        "actor": "幂等账本",
+        "text": "用渠道事件编号检查是否已登记。",
+        "outcome": "区分首次通知和重复投递。",
+        "detail": "订单与金额匹配",
+        "node_ids": ["acquire"],
+        "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+      },
+      {
+        "id": "paid.8",
+        "title": "登记新事件",
+        "actor": "回调处理",
+        "text": "将新事件编号加入已处理集合。",
+        "outcome": "可以尝试修改订单状态。",
+        "detail": "首次收到该事件",
+        "node_ids": ["process"],
+        "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+      },
+      {
+        "id": "paid.9",
+        "title": "确认订单已支付",
+        "actor": "订单存储",
+        "text": "以 PAYMENT_PENDING 为预期状态，尝试改为 PAID。",
+        "outcome": "更新成功才取得已支付快照。",
+        "detail": "订单尚未取消",
+        "node_ids": ["transition"],
+        "evidence_ids": ["site-process-transition-2", "def-transition", "def-process"]
+      },
+      {
+        "id": "paid.10",
+        "title": "确认库存扣减",
+        "actor": "库存服务",
+        "text": "按订单号删除预占记录。",
+        "outcome": "预占时已扣可售量，无需二次扣减。",
+        "detail": "订单更新成功",
+        "node_ids": ["confirm"],
+        "evidence_ids": ["site-process-confirm", "def-confirm", "def-process"]
+      },
+      {
+        "id": "paid.11",
+        "title": "登记履约事件",
+        "actor": "履约发件箱",
+        "text": "提交已支付订单，以订单号构造事件键。",
+        "outcome": "生成一条待投递的 order.paid 事件。",
+        "detail": "",
+        "node_ids": ["enqueue"],
+        "evidence_ids": ["site-process-enqueue", "def-enqueue", "def-process"]
+      },
+      {
+        "id": "paid.12",
+        "title": "确认接收",
+        "actor": "回调入口",
+        "text": "回调处理器返回 fulfilled。",
+        "outcome": "入口以 HTTP 204 应答渠道。",
+        "detail": "",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+      },
+      {
+        "id": "duplicate-event.1",
+        "title": "重复通知 · 接收支付通知",
+        "actor": "回调入口",
+        "text": "保留渠道原始报文和签名。",
+        "outcome": "验签前不解析或改写正文。",
+        "detail": "",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["def-webhook"]
+      },
+      {
+        "id": "duplicate-event.2",
+        "title": "重复通知 · 核验签名",
+        "actor": "签名校验",
+        "text": "用共享密钥核对原始报文的 HMAC。",
+        "outcome": "由 Web Crypto 异步验证签名。",
+        "detail": "",
+        "node_ids": ["verify"],
+        "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+      },
+      {
+        "id": "duplicate-event.3",
+        "title": "重复通知 · 确认报文可信",
+        "actor": "回调入口",
+        "text": "检查验签结果。",
+        "outcome": "允许解析 JSON。",
+        "detail": "签名有效",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+      },
+      {
+        "id": "duplicate-event.4",
+        "title": "重复通知 · 识别到账事件",
+        "actor": "回调入口",
+        "text": "校验事件类型、事件编号、订单号与金额。",
+        "outcome": "提取支付成功通知。",
+        "detail": "",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["def-webhook"]
+      },
+      {
+        "id": "duplicate-event.5",
+        "title": "重复通知 · 处理到账通知",
+        "actor": "回调处理",
+        "text": "传入已验证的支付事件。",
+        "outcome": "取得待核对的订单号和实付金额。",
+        "detail": "通知格式有效",
+        "node_ids": ["process"],
+        "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+      },
+      {
+        "id": "duplicate-event.6",
+        "title": "重复通知 · 核对订单金额",
+        "actor": "回调处理",
+        "text": "按订单号读取本地快照并比较金额。",
+        "outcome": "订单存在，实付金额与应付金额一致。",
+        "detail": "",
+        "node_ids": ["process"],
+        "evidence_ids": ["site-process-find", "def-find", "def-process"]
+      },
+      {
+        "id": "duplicate-event.7",
+        "title": "重复通知 · 检查事件编号",
+        "actor": "幂等账本",
+        "text": "用渠道事件编号检查是否已登记。",
+        "outcome": "区分首次通知和重复投递。",
+        "detail": "订单与金额匹配",
+        "node_ids": ["acquire"],
+        "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+      },
+      {
+        "id": "duplicate-event.8",
+        "title": "识别重复事件",
+        "actor": "回调处理",
+        "text": "账本已经保存该事件编号。",
+        "outcome": "返回 false，停止处理。",
+        "detail": "事件已登记",
+        "node_ids": ["process"],
+        "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+      },
+      {
+        "id": "duplicate-event.9",
+        "title": "应答已处理",
+        "actor": "回调入口",
+        "text": "直接返回 duplicate。",
+        "outcome": "入口返回 HTTP 204，无需重发。",
+        "detail": "",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+      },
+      {
+        "id": "late.1",
+        "title": "晚到通知 · 接收支付通知",
+        "actor": "回调入口",
+        "text": "保留渠道原始报文和签名。",
+        "outcome": "验签前不解析或改写正文。",
+        "detail": "",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["def-webhook"]
+      },
+      {
+        "id": "late.2",
+        "title": "晚到通知 · 核验签名",
+        "actor": "签名校验",
+        "text": "用共享密钥核对原始报文的 HMAC。",
+        "outcome": "由 Web Crypto 异步验证签名。",
+        "detail": "",
+        "node_ids": ["verify"],
+        "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+      },
+      {
+        "id": "late.3",
+        "title": "晚到通知 · 确认报文可信",
+        "actor": "回调入口",
+        "text": "检查验签结果。",
+        "outcome": "允许解析 JSON。",
+        "detail": "签名有效",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+      },
+      {
+        "id": "late.4",
+        "title": "晚到通知 · 识别到账事件",
+        "actor": "回调入口",
+        "text": "校验事件类型、事件编号、订单号与金额。",
+        "outcome": "提取支付成功通知。",
+        "detail": "",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["def-webhook"]
+      },
+      {
+        "id": "late.5",
+        "title": "晚到通知 · 处理到账通知",
+        "actor": "回调处理",
+        "text": "传入已验证的支付事件。",
+        "outcome": "取得待核对的订单号和实付金额。",
+        "detail": "通知格式有效",
+        "node_ids": ["process"],
+        "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+      },
+      {
+        "id": "late.6",
+        "title": "晚到通知 · 核对订单金额",
+        "actor": "回调处理",
+        "text": "按订单号读取本地快照并比较金额。",
+        "outcome": "订单存在，实付金额与应付金额一致。",
+        "detail": "",
+        "node_ids": ["process"],
+        "evidence_ids": ["site-process-find", "def-find", "def-process"]
+      },
+      {
+        "id": "late.7",
+        "title": "晚到通知 · 检查事件编号",
+        "actor": "幂等账本",
+        "text": "用渠道事件编号检查是否已登记。",
+        "outcome": "区分首次通知和重复投递。",
+        "detail": "订单与金额匹配",
+        "node_ids": ["acquire"],
+        "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+      },
+      {
+        "id": "late.8",
+        "title": "晚到通知 · 登记新事件",
+        "actor": "回调处理",
+        "text": "将新事件编号加入已处理集合。",
+        "outcome": "可以尝试修改订单状态。",
+        "detail": "首次收到该事件",
+        "node_ids": ["process"],
+        "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+      },
+      {
+        "id": "late.9",
+        "title": "转入人工核查",
+        "actor": "订单存储",
+        "text": "以 CANCELLED 为预期状态，转为 MANUAL_REVIEW。",
+        "outcome": "保留冲突状态，不恢复预占也不发货。",
+        "detail": "订单已取消",
+        "node_ids": ["transition"],
+        "evidence_ids": ["site-process-transition", "def-transition", "def-process"]
+      },
+      {
+        "id": "late.10",
+        "title": "应答已登记",
+        "actor": "回调入口",
+        "text": "回调处理器返回 manual_review。",
+        "outcome": "入口返回 HTTP 204，后续由人工处理。",
+        "detail": "",
+        "node_ids": ["webhook"],
+        "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+      },
+      {
+        "id": "invalid-signature",
+        "title": "拒绝未通过验签的报文",
+        "actor": "签名校验",
+        "text": "入口立即结束处理，不解析正文。",
+        "outcome": "返回 HTTP 401。",
+        "detail": "签名无效",
+        "node_ids": ["invalid-signature"],
+        "evidence_ids": ["branch-invalid-signature", "def-verify", "def-webhook"]
+      },
+      {
+        "id": "invalid-order",
+        "title": "拒绝无效到账通知",
+        "actor": "回调处理",
+        "text": "跳过登记事件编号。",
+        "outcome": "返回 HTTP 422，订单保持原状。",
+        "detail": "订单缺失或金额不符",
+        "node_ids": ["invalid-order"],
+        "evidence_ids": ["branch-invalid-order", "def-process", "def-find", "def-webhook"]
+      },
+      {
+        "id": "duplicate",
+        "title": "忽略重复回调",
+        "actor": "幂等账本",
+        "text": "停止订单更新，不再触碰库存和发件箱。",
+        "outcome": "返回 HTTP 204。",
+        "detail": "事件编号已登记",
+        "node_ids": ["duplicate"],
+        "evidence_ids": ["branch-duplicate", "def-acquire", "def-process", "def-webhook"]
+      }
+    ],
+    "paths": [
+      {
+        "id": "paid",
+        "label": "到账并登记履约",
+        "entry": "渠道首次通知支付成功。",
+        "intro": "核对订单后确认支付，记录待投递事件。",
+        "boundary": "到发件箱写入为止，物流与短信消费端未提供。",
+        "step_ids": ["paid.1", "paid.2", "paid.3", "paid.4", "paid.5", "paid.6", "paid.7", "paid.8", "paid.9", "paid.10", "paid.11", "paid.12"],
+        "lanes": [],
+        "failure_ids": ["invalid-signature", "invalid-order", "duplicate"],
+        "role_ids": ["webhook", "verify", "process", "insert", "claim", "reserve", "enqueue"],
+        "handoff_ids": ["handoff-paid.2", "handoff-paid.5", "handoff-paid.6", "handoff-paid.7", "handoff-paid.9", "handoff-paid.10", "handoff-paid.11"],
+        "files": ["src/api/webhooks/webhook-handler.ts", "src/callback/signature-verifier.ts", "src/callback/callback-processor.ts", "src/storage/orders/order-store.ts", "src/storage/idempotency/idempotency-ledger.ts", "src/inventory/inventory-service.ts", "src/storage/outbox/event-outbox.ts"]
+      },
+      {
+        "id": "duplicate-event",
+        "label": "重复通知",
+        "entry": "渠道再次投递同一事件。",
+        "intro": "事件编号已登记，跳过订单和库存变更。",
+        "boundary": "重复通知不会再次写入履约事件。",
+        "step_ids": ["duplicate-event.1", "duplicate-event.2", "duplicate-event.3", "duplicate-event.4", "duplicate-event.5", "duplicate-event.6", "duplicate-event.7", "duplicate-event.8", "duplicate-event.9"],
+        "lanes": [],
+        "failure_ids": ["invalid-signature", "invalid-order"],
+        "role_ids": ["webhook", "verify", "process", "insert", "claim"],
+        "handoff_ids": ["handoff-paid.2", "handoff-paid.5", "handoff-paid.6", "handoff-paid.7"],
+        "files": ["src/api/webhooks/webhook-handler.ts", "src/callback/signature-verifier.ts", "src/callback/callback-processor.ts", "src/storage/orders/order-store.ts", "src/storage/idempotency/idempotency-ledger.ts"]
+      },
+      {
+        "id": "late",
+        "label": "取消后收到支付",
+        "entry": "订单已经取消，随后收到支付成功通知。",
+        "intro": "将已取消订单转入人工核查。",
+        "boundary": "人工退款或放行需要另外处理。",
+        "step_ids": ["late.1", "late.2", "late.3", "late.4", "late.5", "late.6", "late.7", "late.8", "late.9", "late.10"],
+        "lanes": [],
+        "failure_ids": ["invalid-signature", "duplicate"],
+        "role_ids": ["webhook", "verify", "process", "insert", "claim"],
+        "handoff_ids": ["handoff-paid.2", "handoff-paid.5", "handoff-paid.6", "handoff-paid.7", "handoff-late.9"],
+        "files": ["src/api/webhooks/webhook-handler.ts", "src/callback/signature-verifier.ts", "src/callback/callback-processor.ts", "src/storage/orders/order-store.ts", "src/storage/idempotency/idempotency-ledger.ts"]
+      }
+    ],
+    "roles": [
+      {
+        "id": "webhook",
+        "title": "回调入口",
+        "duty": "验签后解析支付通知并交给回调处理器。",
+        "files": ["src/api/webhooks/webhook-handler.ts"],
+        "evidence_ids": ["def-webhook"]
+      },
+      {
+        "id": "verify",
+        "title": "签名校验",
+        "duty": "针对原始请求体验证支付签名。",
+        "files": ["src/callback/signature-verifier.ts"],
+        "evidence_ids": ["def-verify"]
+      },
+      {
+        "id": "process",
+        "title": "回调处理",
+        "duty": "核对订单和事件，按当前状态处理支付成功通知。",
+        "files": ["src/callback/callback-processor.ts"],
+        "evidence_ids": ["def-process"]
+      },
+      {
+        "id": "insert",
+        "title": "订单存储",
+        "duty": "仅在当前状态符合预期时更新订单，按订单号查找订单快照。",
+        "files": ["src/storage/orders/order-store.ts"],
+        "evidence_ids": ["def-transition", "def-find"]
+      },
+      {
+        "id": "claim",
+        "title": "幂等账本",
+        "duty": "登记事件编号并识别重复通知。",
+        "files": ["src/storage/idempotency/idempotency-ledger.ts"],
+        "evidence_ids": ["def-acquire"]
+      },
+      {
+        "id": "reserve",
+        "title": "库存服务",
+        "duty": "将预占库存转为已确认。",
+        "files": ["src/inventory/inventory-service.ts"],
+        "evidence_ids": ["def-confirm"]
+      },
+      {
+        "id": "enqueue",
+        "title": "履约发件箱",
+        "duty": "将订单履约事件写入发件箱。",
+        "files": ["src/storage/outbox/event-outbox.ts"],
+        "evidence_ids": ["def-enqueue"]
+      }
+    ],
+    "handoffs": [
+      {
+        "id": "handoff-paid.2",
+        "from": "webhook",
+        "to": "verify",
+        "label": "核验签名",
+        "kind": "异步请求",
+        "send": "用共享密钥核对原始报文的 HMAC。",
+        "receive": "由 Web Crypto 异步验证签名。",
+        "detail": "",
+        "evidence_ids": ["site-webhook-verify", "def-verify", "def-webhook"]
+      },
+      {
+        "id": "handoff-paid.5",
+        "from": "webhook",
+        "to": "process",
+        "label": "处理到账通知",
+        "kind": "同步调用",
+        "send": "传入已验证的支付事件。",
+        "receive": "取得待核对的订单号和实付金额。",
+        "detail": "通知格式有效",
+        "evidence_ids": ["site-webhook-process", "def-process", "def-webhook"]
+      },
+      {
+        "id": "handoff-paid.6",
+        "from": "process",
+        "to": "insert",
+        "label": "核对订单金额",
+        "kind": "同步调用",
+        "send": "按订单号读取本地快照并比较金额。",
+        "receive": "订单存在，实付金额与应付金额一致。",
+        "detail": "",
+        "evidence_ids": ["site-process-find", "def-find", "def-process"]
+      },
+      {
+        "id": "handoff-paid.7",
+        "from": "process",
+        "to": "claim",
+        "label": "检查事件编号",
+        "kind": "同步调用",
+        "send": "用渠道事件编号检查是否已登记。",
+        "receive": "区分首次通知和重复投递。",
+        "detail": "订单与金额匹配",
+        "evidence_ids": ["site-process-acquire", "def-acquire", "def-process"]
+      },
+      {
+        "id": "handoff-paid.9",
+        "from": "process",
+        "to": "insert",
+        "label": "确认订单已支付",
+        "kind": "同步调用",
+        "send": "以 PAYMENT_PENDING 为预期状态，尝试改为 PAID。",
+        "receive": "更新成功才取得已支付快照。",
+        "detail": "订单尚未取消",
+        "evidence_ids": ["site-process-transition-2", "def-transition", "def-process"]
+      },
+      {
+        "id": "handoff-paid.10",
+        "from": "process",
+        "to": "reserve",
+        "label": "确认库存扣减",
+        "kind": "同步调用",
+        "send": "按订单号删除预占记录。",
+        "receive": "预占时已扣可售量，无需二次扣减。",
+        "detail": "订单更新成功",
+        "evidence_ids": ["site-process-confirm", "def-confirm", "def-process"]
+      },
+      {
+        "id": "handoff-paid.11",
+        "from": "process",
+        "to": "enqueue",
+        "label": "登记履约事件",
+        "kind": "同步调用",
+        "send": "提交已支付订单，以订单号构造事件键。",
+        "receive": "生成一条待投递的 order.paid 事件。",
+        "detail": "",
+        "evidence_ids": ["site-process-enqueue", "def-enqueue", "def-process"]
+      },
+      {
+        "id": "handoff-late.9",
+        "from": "process",
+        "to": "insert",
+        "label": "转入人工核查",
+        "kind": "同步调用",
+        "send": "以 CANCELLED 为预期状态，转为 MANUAL_REVIEW。",
+        "receive": "保留冲突状态，不恢复预占也不发货。",
+        "detail": "订单已取消",
+        "evidence_ids": ["site-process-transition", "def-transition", "def-process"]
+      }
+    ],
+    "files": [
+      {
+        "path": "src/api/webhooks/webhook-handler.ts",
+        "title": "回调入口",
+        "description": "验签后解析支付通知并交给回调处理器。",
+        "detail": "涉及函数包括 handlePaymentWebhookRequest。",
+        "step_ids": ["paid.1", "paid.2", "paid.3", "paid.4", "paid.5", "paid.12", "duplicate-event.1", "duplicate-event.2", "duplicate-event.3", "duplicate-event.4", "duplicate-event.5", "duplicate-event.9", "late.1", "late.2", "late.3", "late.4", "late.5", "late.10", "invalid-signature", "invalid-order", "duplicate"],
+        "evidence_ids": ["def-webhook", "site-webhook-verify", "site-webhook-process", "branch-invalid-signature"]
+      },
+      {
+        "path": "src/callback/signature-verifier.ts",
+        "title": "签名校验",
+        "description": "针对原始请求体验证支付签名。",
+        "detail": "涉及函数包括 verifyPaymentWebhookSignature。",
+        "step_ids": ["paid.2", "paid.3", "duplicate-event.2", "duplicate-event.3", "late.2", "late.3", "invalid-signature"],
+        "evidence_ids": ["def-verify"]
+      },
+      {
+        "path": "src/callback/callback-processor.ts",
+        "title": "回调处理",
+        "description": "核对订单和事件，按当前状态处理支付成功通知。",
+        "detail": "涉及函数包括 processPaymentWebhook。",
+        "step_ids": ["paid.5", "paid.6", "paid.7", "paid.8", "paid.9", "paid.10", "paid.11", "paid.12", "duplicate-event.5", "duplicate-event.6", "duplicate-event.7", "duplicate-event.8", "duplicate-event.9", "late.5", "late.6", "late.7", "late.8", "late.9", "late.10", "invalid-order", "duplicate"],
+        "evidence_ids": ["def-process", "site-process-find", "site-process-acquire", "site-process-transition-2", "site-process-confirm", "site-process-enqueue", "site-process-transition", "branch-invalid-order", "branch-duplicate"]
+      },
+      {
+        "path": "src/storage/orders/order-store.ts",
+        "title": "订单存储",
+        "description": "仅在当前状态符合预期时更新订单，按订单号查找订单快照。",
+        "detail": "涉及函数包括 transitionOrderRecordStatus、findOrderRecordById。",
+        "step_ids": ["paid.6", "paid.9", "duplicate-event.6", "late.6", "late.9", "invalid-order"],
+        "evidence_ids": ["def-transition", "def-find"]
+      },
+      {
+        "path": "src/storage/idempotency/idempotency-ledger.ts",
+        "title": "幂等账本",
+        "description": "登记事件编号并识别重复通知。",
+        "detail": "涉及函数包括 tryAcquireWebhookEventId。",
+        "step_ids": ["paid.7", "paid.8", "duplicate-event.7", "duplicate-event.8", "late.7", "late.8", "duplicate"],
+        "evidence_ids": ["def-acquire"]
+      },
+      {
+        "path": "src/inventory/inventory-service.ts",
+        "title": "库存服务",
+        "description": "将预占库存转为已确认。",
+        "detail": "涉及函数包括 confirmInventoryReservation。",
+        "step_ids": ["paid.10"],
+        "evidence_ids": ["def-confirm"]
+      },
+      {
+        "path": "src/storage/outbox/event-outbox.ts",
+        "title": "履约发件箱",
+        "description": "将订单履约事件写入发件箱。",
+        "detail": "涉及函数包括 enqueueOrderFulfillmentEvent。",
+        "step_ids": ["paid.11"],
+        "evidence_ids": ["def-enqueue"]
+      }
+    ]
+  }
+}

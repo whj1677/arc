@@ -6,7 +6,7 @@ import type { AnalysisResult } from '../src/shared';
 import { Architecture } from '../src/ui/Architecture';
 import { cubicPoint, overlaps } from '../src/ui/flow-layout';
 import type { ArchitectureDocument, ArchitectureModule, ArchitectureRelation } from '../src/architecture-workspace';
-import { architectureMap, computeAutoLayoutPositions, moveArchitectureModule } from '../src/ui/architecture-map';
+import { ARCHITECTURE_MIN_SCALE, architectureColumns, architectureMap, computeAutoLayoutPositions, moveArchitectureModule } from '../src/ui/architecture-map';
 
 type Node = AnalysisResult['nodes'][number];
 const node = (id: string, parent?: string, kind: Node['kind'] = 'stage') =>
@@ -18,6 +18,15 @@ const fixture = (nodes: object[], edges: object[]) => ({
   coverage: { covered_scope: ['控制命令入口'], unresolved_scope: ['设备运行状态'] }, summary: {text: '已分析控制链路'},
   binding: { source_snapshot_id: 'snapshot' }, evidence: [],
 } as unknown as AnalysisResult);
+
+test('architecture columns fit the available width at the minimum scale', () => {
+  assert.deepEqual([800, 1160, 1200].map(architectureColumns), [4, 5, 6]);
+  const width = 840;
+  const result = fixture(Array.from({ length: 6 }, (_, i) => node('module-' + i)), []);
+  const map = architectureMap(result, '', architectureColumns(width));
+  assert.equal(map.layers[0].roots.length, 6);
+  assert.ok(map.width * ARCHITECTURE_MIN_SCALE <= width - 4);
+});
 
 test('explicit containment and all original relationship directions survive layered layout', () => {
   const r = fixture([node('front'), node('back'), node('retrieval', 'back'), node('parser', 'retrieval'), node('model'), node('db')],
