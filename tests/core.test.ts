@@ -435,6 +435,8 @@ test('演示复用工程全貌和已展开的目录功能，锚点可核对且�
   const {service}=await context();t.after(()=>service.store.close());
   const p=await service.loadDemo(),data=service.data();
   assert.ok(p.fictional && p.overview_scenario_id);
+  await assert.rejects(service.refresh(p.project_id,'TARGET=1'),/演示工程不支持刷新源码或修改构建条件/);
+  await assert.rejects(service.refineDevelopmentGoal(p.project_id,'优化下单流程',[],'codex'),/演示工程不支持润色或派发开发需求/);
   assert.equal(p.name,'演示 · 订单履约与支付回调');
   assert.equal(data.explanations.length,4);
   assert.ok(data.explanations.every(e=>e.result.provider.provider_id==='demo' && e.result.binding.source_snapshot_id===p.snapshot_id));

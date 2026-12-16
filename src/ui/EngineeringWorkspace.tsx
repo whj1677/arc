@@ -9,6 +9,7 @@ import {DevelopmentActivity,PlanDecision,SavedRequirementPackage,publicActivity,
 import {DeliveryHud,useTaskHud,type TaskArchitectureOverlay} from './DevelopmentHud';
 import {EvolutionCockpit,type EvolutionFileDiff} from './EvolutionCockpit';
 import {ProjectEnvironmentCard} from './ProjectEnvironmentCard';
+import {demoWorkspaceLabel} from './project-label';
 import {useProjectEnvironment} from './project-environment-store';
 import {RequirementComposer,type FeatureContextOption,type RequirementReadingDraft,type RequirementSubmission} from './RequirementComposer';
 import type {CodexModelSelection} from './CodexModelSelect';
@@ -529,7 +530,27 @@ type InspectDrawerState =
   | { kind: 'changes'; activePath?: string }
   | { kind: 'log'; title: string; subtitle?: string; text: string; loading?: boolean };
 
-export function EngineeringWorkspace({project,snapshotFiles,page,requestedTask,onTaskOpened,onSettings,defaultEngine,codexModel,onEngineChange,enginePending,focusGoal,onGoalFocused,readingDraft,onClearReadingDraft,featureOptions,back,onArchitecture,onArchitectureOverlay,onReading}:{project:Project;snapshotFiles?:SourceFile[];page:'materials'|'records';requestedTask:string;onTaskOpened:()=>void;onSettings:()=>void;defaultEngine:AnalysisMode;codexModel:CodexModelSelection;onEngineChange:(mode:AnalysisMode)=>void;enginePending:boolean;focusGoal:boolean;onGoalFocused:()=>void;readingDraft?:RequirementReadingDraft|null;onClearReadingDraft?:()=>void;featureOptions?:FeatureContextOption[];back:()=>void;onArchitecture:(resultId?:string)=>void;onArchitectureOverlay?:(overlay:TaskArchitectureOverlay)=>void;onReading:(task:EngineeringTask)=>void}){
+type EngineeringWorkspaceProps={project:Project;snapshotFiles?:SourceFile[];page:'materials'|'records';requestedTask:string;onTaskOpened:()=>void;onSettings:()=>void;defaultEngine:AnalysisMode;codexModel:CodexModelSelection;onEngineChange:(mode:AnalysisMode)=>void;enginePending:boolean;focusGoal:boolean;onGoalFocused:()=>void;readingDraft?:RequirementReadingDraft|null;onClearReadingDraft?:()=>void;featureOptions?:FeatureContextOption[];back:()=>void;onOpenProject?:()=>void;onArchitecture:(resultId?:string)=>void;onArchitectureOverlay?:(overlay:TaskArchitectureOverlay)=>void;onReading:(task:EngineeringTask)=>void};
+
+export function EngineeringWorkspace(props:EngineeringWorkspaceProps){
+  if(!props.project.fictional)return <LocalEngineeringWorkspace {...props}/>;
+  const materials=props.page==='materials';
+  return <main className="engineering-workspace">
+    <section className="empty">
+      <span className="tag amber">{demoWorkspaceLabel}</span>
+      <h1>{materials?'工程资料':'需求与开发 Beta'}</h1>
+      <p>{materials
+        ? '内置示例已备好冻结的源码快照、系统架构和 3 个功能走读。打开本地工程后，你可以在这里整理仓库资料、补充业务规则和构建约定。'
+        : '协作开发需要真实的本地工作区。打开本地工程后，你可以提出需求、审阅分析方案，再确认允许修改的代码范围。内置示例仅供阅读，不会执行代码修改。'}</p>
+      <div className="row">
+        {props.onOpenProject&&<button className="primary" onClick={props.onOpenProject}>打开本地工程</button>}
+        <button onClick={props.back}>返回工程全貌</button>
+      </div>
+    </section>
+  </main>;
+}
+
+function LocalEngineeringWorkspace({project,snapshotFiles,page,requestedTask,onTaskOpened,onSettings,defaultEngine,codexModel,onEngineChange,enginePending,focusGoal,onGoalFocused,readingDraft,onClearReadingDraft,featureOptions,back,onArchitecture,onArchitectureOverlay,onReading}:EngineeringWorkspaceProps){
   const {context,error:contextError,reload:reloadContext,more,checking}=useContext(project.project_id);
   const {environment}=useProjectEnvironment(context?.workspace);
   const [tasks,setTasks]=useState<EngineeringTask[]>(()=>taskLists.get(project.project_id)??[]),[selectedId,setSelectedId]=useState(()=>requestedTask||selectedTasks.get(project.project_id)||''),[query,setQuery]=useState(''),[filter,setFilter]=useState('');

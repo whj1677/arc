@@ -148,12 +148,12 @@ export class Store {
     const row = this.db.prepare("SELECT json FROM engineering_versions WHERE kind='architecture_doc' AND id=? AND version=?").get(docId, version);
     return row && JSON.parse(String(row.json));
   }
-  restoreArchitectureDocVersion(docId: string, targetVersion: number): ArchitectureDocument {
+  restoreArchitectureDocVersion(docId: string, targetVersion: number, update_status: 'changes_pending' | 'up_to_date' = 'changes_pending'): ArchitectureDocument {
     const target = this.getArchitectureDocVersion(docId, targetVersion);
     if (!target) throw new Error(`Architecture document version ${targetVersion} not found for ${docId}`);
     const currentVersion = this.getArchitectureDocById(docId)?.version ?? 0;
     return this.saveArchitectureDoc({
-      ...target, pending_changes_summary: undefined, update_status: 'changes_pending',
+      ...target, pending_changes_summary: undefined, update_status,
     }, currentVersion);
   }
   transaction<T>(fn: () => T): T { this.db.exec('BEGIN IMMEDIATE'); try { const result = fn(); this.db.exec('COMMIT'); return result; } catch (e) { this.db.exec('ROLLBACK'); throw e; } }

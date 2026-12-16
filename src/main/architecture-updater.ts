@@ -154,8 +154,8 @@ export class ArchitectureUpdater {
 
   private async inputs(projectId: string, branchKey?: string, signal?: AbortSignal) {
     const project = this.store.get<Project>('project', projectId);
+    if (project.fictional) throw Error(signal ? '演示工程不支持调用模型增量更新架构' : '演示工程不支持检查外部工作区变更');
     if (isWorkspaceUnbound(this.store, projectId)) throw Error('恢复的工程尚未重新绑定本机目录，请先重新绑定工作区后再检查或更新架构');
-    if (signal && project.fictional) throw Error('演示工程不支持调用模型增量更新架构');
     if (branchKey === undefined) {
       try { branchKey = (await detectWorkspaceGitState(project.root_path)).branchKey; }
       catch (error) {

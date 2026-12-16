@@ -18,6 +18,7 @@ import type {
 import { FunctionDetail, FunctionStepDetail } from './FunctionChain';
 import { edgeNames, claimNames, nodeNames } from './Graph';
 import { FeatureReadingDetail } from './FeatureReading';
+import { demoPreviewHint } from './project-label';
 import { guideItem, guideObjectType, walkthroughSelection } from './feature-reading-model';
 import type { ArchitectureEditor } from './useArchitectureDocument';
 import { SystemDetail } from './SystemDetail';
@@ -307,8 +308,11 @@ export function DetailPane({
       <ScrollPanel positions={reading.scroll} restoreKey={restoreKey} onPosition={savePosition} name={`detail-${reading.view}-${reading.detail_tab}`}>
         {reading.detail_tab === 'details' && (
           <>
-            {featureReading && !activeObject && readingGuide && result ? (
+            {project?.fictional && needsFunctionGraphs && !result ? (
+              <p>{demoPreviewHint}</p>
+            ) : featureReading && !activeObject && readingGuide && result ? (
               <FeatureReadingDetail
+                fictional={project?.fictional}
                 guide={readingGuide}
                 result={result}
                 selected={reading.selected}
@@ -331,7 +335,7 @@ export function DetailPane({
             ) : reading.view === 'functions' && result && functionStep ? (
               <FunctionStepDetail result={result} selection={functionStep} select={select} evidence={evidence} onOpenBusinessStep={onOpenBusinessStep} />
             ) : reading.view === 'functions' && result && selectedNode?.kind === 'function' ? (
-              <FunctionDetail result={result} node={selectedNode} select={selectFunctionRelation} evidence={evidence} onOpenBusinessStep={onOpenBusinessStep} />
+              <FunctionDetail fictional={project?.fictional} result={result} node={selectedNode} select={selectFunctionRelation} evidence={evidence} onOpenBusinessStep={onOpenBusinessStep} />
             ) : businessReading && result ? (
               <StepDetail result={result} selected={reading.selected} select={select} />
             ) : systemReading && result ? (
@@ -524,7 +528,7 @@ export function DetailPane({
               featureLabel={reading.entrance === 'overview' ? '当前工程整体' : `${currentFeature?.name || scenario?.title || '当前功能'} · 整体`}
               snapshotId={persistedResult?.binding.source_snapshot_id || project.snapshot_id}
               disabled={project.fictional || (reading.view === 'files' && sourceSnapshot?.source_snapshot_id !== (persistedResult?.binding.source_snapshot_id || project.snapshot_id))}
-              disabledReason={project.fictional ? '当前是演示工程，不能派发真实任务。' : '当前正在浏览与本说明不同的源码快照，请切回当前分析快照后再提问。'}
+              disabledReason={project.fictional ? '内置示例只读，打开本地工程后即可提问。' : '当前正在浏览与本说明不同的源码快照，请切回当前分析快照后再提问。'}
               reload={reload}
               settings={showMcp}
               desktopSettings={showDesktop}

@@ -234,6 +234,7 @@ app.whenReady().then(async()=>{
           const {source_snapshot_id,path:relative,line,editor}=args;
           if(typeof source_snapshot_id!=='string'||typeof relative!=='string'||(editor!=='default'&&editor!=='vscode'&&editor!=='trae'))throw new Error('源码打开请求无效。');
           const snapshot=service.store.get<Snapshot>('snapshot',source_snapshot_id);
+          if(service.store.get<Project>('project',snapshot.project_id).fictional)throw Error('内置示例不支持在外部编辑器中修改安装包内源码');
           if(isWorkspaceUnbound(service.store,snapshot.project_id))throw Error('恢复的工程尚未重新绑定本机工作区，请先重新绑定后再在编辑器打开。');
           const file=await editorSourceFile(snapshot,{path:relative,line});
           await openSourceInEditor(file,line,editor,shell.openPath);

@@ -3,6 +3,7 @@ import type { Snapshot, WorkspaceData } from '../shared';
 import { fileCitations, filePurpose } from './file-map';
 import { SourceExcerpt } from './SourceExcerpt';
 import { SourceEditorActions } from './SourceEditorActions';
+import { demoWorkspaceLabel } from './project-label';
 import { SymbolList } from './CodeModules';
 
 interface FileSummaryProps {
@@ -61,7 +62,7 @@ export function FileSummary({ data, projectId, snapshot, path, ask, disabled, sh
     <article className="file-summary">
       <span className="eyebrow">{folder ? '文件夹作用' : '文件摘要'}</span>
       <h2>{path ? path.split('/').at(-1) : '工程根目录'}</h2>
-      <p className="path">{path || snapshot.root_path}</p>
+      <p className="path">{path || (project?.fictional ? demoWorkspaceLabel : snapshot.root_path)}</p>
       {file && <>
         <p className="muted">{file.line_count} 行 · {file.encoding} · {file.bytes} 字节</p>
         {project && !project.fictional && <SourceEditorActions key={path}

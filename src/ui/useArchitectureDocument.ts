@@ -52,7 +52,7 @@ export class ArchitectureEditorStore {
   private refreshPending = false;
   private checkedOnOpen = false;
   constructor(private projectId: string, private invoke: ArchitectureInvoke,
-    private drafts = new Map<string, ArchitectureDocument>()) {}
+    private drafts = new Map<string, ArchitectureDocument>(), private fictional = false) {}
 
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => {
@@ -217,20 +217,20 @@ export class ArchitectureEditorStore {
       document: savePayload(next), expected_version: savedDoc.version,
     });
     if (saved.error) throw Error(saved.error);
-    await this.checkUpdates();
+    if (!this.fictional) await this.checkUpdates();
   };
   restoreVersion = async (version: number) => {
     const branch = this.state.savedDoc?.branch_key;
     if (branch && this.state.saveState !== 'saving' && this.state.updateBusy === 'idle') {
       const restored = await this.persist('architecture_restore', { branch_key: branch, version });
-      if (restored.document && this.state.savedDoc?.branch_key === branch) await this.checkUpdates();
+      if (!this.fictional && restored.document && this.state.savedDoc?.branch_key === branch) await this.checkUpdates();
     }
   };
 }
 
-export function useArchitectureDocument(projectId: string, refreshKey: string, invoke: ArchitectureInvoke, opened = true) {
+export function useArchitectureDocument(projectId: string, refreshKey: string, invoke: ArchitectureInvoke, opened = true, fictional = false) {
   const drafts = useMemo(() => new Map<string, ArchitectureDocument>(), []);
-  const store = useMemo(() => new ArchitectureEditorStore(projectId, invoke, drafts), [projectId, invoke, drafts]);
+  const store = useMemo(() => new ArchitectureEditorStore(projectId, invoke, drafts, fictional), [projectId, invoke, drafts, fictional]);
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
   useEffect(() => { void store.load(); }, [store, refreshKey]);
   useEffect(() => {

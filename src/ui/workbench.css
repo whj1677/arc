@@ -411,7 +411,9 @@ button:hover {
 button:active:not(:disabled) {
   transform: translateY(0.5px);
 }
-button:disabled {
+button:disabled,
+.reading-shell[data-fictional="true"] .primary:disabled,
+.reading-shell[data-fictional="true"] .question-composer textarea:disabled {
   background: #eff2ee;
   border-color: var(--border);
   color: #93a098;

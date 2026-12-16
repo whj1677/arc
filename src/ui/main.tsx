@@ -10,7 +10,7 @@ import { selectedCallStep } from './function-sequence-model';
 import { AnalysisModePicker } from './FeatureCatalog';
 import './feature-catalog.css';
 import { analysisModes, catalogGraphState, waitingForAgent, type AnalysisMode } from './discovery-state';
-import { projectLabel } from './project-label';
+import { demoPreviewHint, demoWorkspaceLabel, projectLabel } from './project-label';
 import { FeatureDevelopment, type FeatureDevelopmentDraft } from './FeatureDevelopment';
 import {
   diagramSelection,
@@ -162,6 +162,7 @@ function App() {
   const navigation = useRef<{ scope: string; value: Partial<ReadingState> } | null>(null);
 
   const project = data.projects.find(p => p.project_id === projectId);
+  const readOnlyTitle = project?.fictional ? demoWorkspaceLabel : undefined;
   const scenario = data.scenarios.find(s => s.scenario_id === scenarioId);
   const lastCheck = data.project_freshness?.[projectId];
   const projectFreshness = lastCheck?.snapshot_id === project?.snapshot_id ? lastCheck : undefined;
@@ -180,7 +181,7 @@ function App() {
   const viewingOverview = storedReading.entrance === 'overview' && ['system', 'map', 'modules'].includes(storedReading.view);
   const architecture = useArchitectureDocument(projectId, JSON.stringify([project?.snapshot_id, latestOverview?.result_id]), api.invoke,
     !workspaceMissing && !project?.fictional && viewingOverview && storedReading.view !== 'modules' &&
-      (!storedReading.result_id || storedReading.result_id === latestOverview?.result_id));
+      (!storedReading.result_id || storedReading.result_id === latestOverview?.result_id), project?.fictional);
   const branchExplanations = useMemo(() => data.explanations.filter(e => explanationOnBranch(e, architecture.activeBranch)),
     [data.explanations, architecture.activeBranch]);
   const branchData = { ...data, explanations: branchExplanations };
@@ -1350,7 +1351,8 @@ function App() {
     (previewRun.provider_id === 'codex' || previewRun.execution_mode === 'dsh') &&
     !previewRun.dsh_overview_format &&
     !previewRun.dsh_function_format;
-  const needsFunctionGraphs = (!!preview && !previewGraphs?.ready) ||
+  const previewOnly = !!preview && !previewGraphs?.ready;
+  const needsFunctionGraphs = previewOnly ||
     (reading.entrance === 'walk' && reading.view === 'functions' && !!result && !result.function_walkthroughs?.length);
   const generateLabel = expandMode === 'mcp' ? '准备函数双图任务' : '生成函数调用链与时间图';
   const graphPending = activityRun && ['queued', 'waiting_agent', 'running', 'validating', 'cancel_requested'].includes(activityRun.status);
@@ -1373,7 +1375,9 @@ function App() {
     </>
   );
 
-  const graphActions = needsFunctionGraphs && (
+  const graphActions = previewOnly && project?.fictional
+    ? <section className="catalog-graph-actions"><p>{demoPreviewHint}</p></section>
+    : needsFunctionGraphs && (
     <section className="catalog-graph-actions" aria-label="当前功能的深入分析">
       {automaticRun ? (
         <p role="status">本轮工程分析已包含此功能 · {previewGraphs?.status || '已结束'}。</p>
@@ -1555,11 +1559,11 @@ function App() {
   const previewTab = ['timeline', '功能说明'];
   const availableFeatureViews = featureViews.filter(([view]) => view !== 'collaboration' || hasCollaboration);
   const featureTabs = preview
-    ? previewGraphs?.ready ? [...functionTabs, previewTab] : [previewTab, ...functionTabs]
+    ? previewOnly ? [previewTab] : [...functionTabs, previewTab]
     : reading.entrance === 'walk' && !catalogReading && !engineeringReading && scenario && result && featureViews.some(([view]) => view === reading.view)
       ? [...functionTabs, ...availableFeatureViews.filter(([view]) => view !== 'functions')]
       : undefined;
-  const activeFeatureTab = reading.view === 'functions' ? `functions:${functionViewMode}` : reading.view;
+  const activeFeatureTab = previewOnly ? 'timeline' : reading.view === 'functions' ? `functions:${functionViewMode}` : reading.view;
   const workspaceTabs = overview && !engineeringReading ? overviewTabs : featureTabs;
   const activeTab = overview && reading.view === 'modules' ? 'system' : activeFeatureTab;
   const currentView = (workspaceTabs ?? featureViews).find(([view]) => view === (workspaceTabs ? activeTab : reading.view))?.[1] || (preview ? '功能说明' : '当前视图');
@@ -2043,10 +2047,11 @@ function App() {
         className={`app reading-shell ${engineeringReading ? 'engineering-active' : ''} ${
           featureReading ? 'feature-reader' : businessReading ? 'business-reader' : systemReading ? 'system-reader' : ''
         }`}
+        data-fictional={project?.fictional}
       >
         {indexTasks.map(task => (
           <div key={task.project_id} className="index-status" role="status">
-            <span title={task.root_path}>
+            <span title={task.root_path ?? demoWorkspaceLabel}>
               正在索引 {task.project_name || task.project_id} · 已读取 {task.count} 个文本文件 · 快照尚未完成
               {projectId && task.project_id !== projectId ? '（另一个工程）' : ''}
             </span>
@@ -2080,7 +2085,7 @@ function App() {
               <h2>最近工程</h2>
               {data.projects.slice(-6).reverse().map(p =>
                 <button key={p.project_id} onClick={() => void chooseProject(p)}>
-                  <strong>{projectLabel(p)}</strong><small>{p.fictional ? '示例工程' : p.root_path}</small>
+                  <strong>{projectLabel(p)}</strong><small>{p.fictional ? demoWorkspaceLabel : p.root_path}</small>
                 </button>)}
             </section>}
             <div className="welcome-engine row">
@@ -2098,7 +2103,7 @@ function App() {
                 <div className="context-heading">
                   {catalogReading && walkNavigation && navToggle}
                   <div>
-                  <div className="breadcrumb" title={project.root_path}>
+                  <div className="breadcrumb" title={readOnlyTitle ?? project.root_path}>
                     {projectLabel(project)} /{' '}
                     {reading.entrance === 'overview' ? '工程全貌' : data.features.find(f => f.feature_id === scenario?.feature_id)?.name || '功能走读'}
                     {!catalogReading && <span className="breadcrumb-kind"> · {currentView}</span>}
@@ -2151,16 +2156,16 @@ function App() {
                   <details className="context-edit-actions">
                     <summary>更多操作</summary>
                     <div className="popover-content">
-                      <button onClick={() => openModal('feature')}>＋ 功能</button>
+                      <button disabled={project.fictional} title={readOnlyTitle} onClick={() => openModal('feature')}>＋ 功能</button>
                       <button
-                        disabled={!userFeatures.length}
-                        title={!userFeatures.length ? '先添加一个功能，再建立具体场景' : '选择所属功能并添加一个具体问题'}
+                        disabled={project.fictional || !userFeatures.length}
+                        title={readOnlyTitle ?? (!userFeatures.length ? '先添加一个功能，再建立具体场景' : '选择所属功能并添加一个具体问题')}
                         onClick={() => openModal('scenario')}
                       >
                         ＋ 场景
                       </button>
                       {walkNavigation && !catalogReading && currentFeature && (
-                        <button disabled={currentFeature.archived} onClick={() => openModal('breakdown', currentFeature.feature_id)}>细化拆分子场景</button>
+                        <button disabled={project.fictional || currentFeature.archived} title={readOnlyTitle} onClick={() => openModal('breakdown', currentFeature.feature_id)}>细化拆分子场景</button>
                       )}
                       {scenario && (
                         <>
@@ -2173,6 +2178,8 @@ function App() {
                             改标题
                           </button>
                           <button
+                            disabled={project.fictional}
+                            title={readOnlyTitle}
                             onClick={() => {
                               setFormQuestion(scenario.question);
                               setModal('revise');
@@ -2342,6 +2349,7 @@ function App() {
                   onClearReadingDraft={() => setComposerDraft(null)}
                   featureOptions={featureContextOptions}
                   back={() => setEntrance('overview')}
+                  onOpenProject={() => openModal('open')}
                   onArchitectureOverlay={overlay => {
                     chooseScenario(project.overview_scenario_id || '', {
                       ...overviewLanding,

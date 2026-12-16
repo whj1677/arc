@@ -41,8 +41,12 @@ export async function exportDiagramFile(args: Record<string, unknown>, pick: Sav
     || dest.slice(path.parse(dest).root.length).split(/[\\/]/).some(part => deviceName.test(part) || /[:<>|?*"]|[. ]$/.test(part))))
     throw Error('无效的 Windows 文件路径');
   const directory = await realpath(path.dirname(dest));
-  if (projectRoot !== undefined) {
-    const relative = path.relative(await realpath(projectRoot), directory);
+  const root = projectRoot === undefined ? undefined : await realpath(projectRoot).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
+    throw error;
+  });
+  if (root !== undefined) {
+    const relative = path.relative(root, directory);
     if (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith('..' + path.sep))
       throw Error('不能将图表导出到分析工程内，请选择工程外的目录');
   }

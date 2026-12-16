@@ -42,7 +42,7 @@ export class ArchitectureWorkspaceService {
 
   async getActiveArchitectureBranch(projectId: string) {
     const project = this.store.get<Project>('project', projectId);
-    if (isWorkspaceUnbound(this.store, projectId)) return this.storedBranch(project);
+    if (project.fictional || isWorkspaceUnbound(this.store, projectId)) return this.storedBranch(project);
     return (await detectWorkspaceGitState(project.root_path)).branchKey;
   }
 
@@ -56,7 +56,7 @@ export class ArchitectureWorkspaceService {
   async getArchitectureDocument(projectId: string, opts: { branchKey?: string; version?: number } = {}) {
     const project = this.store.get<Project>('project', projectId);
     const unbound = isWorkspaceUnbound(this.store, projectId);
-    const gitState = !unbound && opts.branchKey === undefined ? await detectWorkspaceGitState(project.root_path) : undefined;
+    const gitState = !project.fictional && !unbound && opts.branchKey === undefined ? await detectWorkspaceGitState(project.root_path) : undefined;
     const branchKey = opts.branchKey === undefined ? gitState?.branchKey ?? this.storedBranch(project) : normalizeBranchKey(opts.branchKey);
     const docId = architectureDocId(projectId, branchKey);
     if (opts.version !== undefined) {
@@ -80,9 +80,13 @@ export class ArchitectureWorkspaceService {
       return draft;
     }
     const snapshot = this.store.get<Snapshot>('snapshot', explanation.result.binding.source_snapshot_id);
-    const state = gitState ?? await detectWorkspaceGitState(project.root_path);
     const seeded = seedArchitectureFromExplanation({ projectId, branchKey, explanation, snapshot });
     const baseline = frozenManifest(snapshot, seeded);
+    if (project.fictional) {
+      seeded.baseline = { ...seeded.baseline!, ...baseline, dirty: false };
+      return this.saveArchitectureDocument(projectId, seeded, 0);
+    }
+    const state = gitState ?? await detectWorkspaceGitState(project.root_path);
     const live = await collectInScopeFileHashes(project.root_path, undefined, state.isGit, seeded);
     const after = await detectWorkspaceGitState(project.root_path);
     if (after.branchKey !== state.branchKey || after.commit !== state.commit) throw Error('采集期间 Git 分支或提交变化，请重试');
@@ -213,7 +217,9 @@ export class ArchitectureWorkspaceService {
   }
 
   restoreArchitectureVersion(projectId: string, branchKey: string, version: number) {
-    const restored = this.store.restoreArchitectureDocVersion(architectureDocId(projectId, branchKey), version);
+    const project = this.store.get<Project>('project', projectId);
+    const restored = this.store.restoreArchitectureDocVersion(architectureDocId(projectId, branchKey), version,
+      project.fictional ? 'up_to_date' : 'changes_pending');
     this.changed();
     return restored;
   }

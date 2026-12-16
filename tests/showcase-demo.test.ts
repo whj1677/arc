@@ -12,6 +12,59 @@ import { architectureColumns, architectureMap } from '../src/ui/architecture-map
 import { callStepKey } from '../src/ui/function-sequence-model';
 import { readingCollaboration, readingFailureLinks } from '../src/ui/reading-diagram-model';
 
+test('便携示例迁移时复用工程、恢复归档，原地升级时只重建一次快照与四份说明', async t => {
+  const base = path.resolve('.test-data');
+  await fs.mkdir(base, { recursive: true });
+  const dir = await fs.mkdtemp(path.join(base, 'showcase-upgrade-'));
+  const resources = path.join(dir, 'app');
+  const storage = path.join(dir, 'data');
+  let service = new ArcService(storage, resources);
+  t.after(async () => {
+    service.store.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  });
+  for (const name of ['showcase-demo', 'showcase']) {
+    await fs.cp(path.resolve('examples', name), path.join(resources, 'examples', name), { recursive: true });
+  }
+  const original = await service.loadDemo();
+  const overview = service.store.latestOverview(original)!;
+  const query = service.openDiscoveredFeature(original.project_id, overview.result_id, 'feat-order-query');
+  const { features, scenarios, explanations } = service.data();
+  const feature = features.find(f => f.discovery?.node_id === 'feat-order-checkout')!;
+  const scene = scenarios.find(s => s.feature_id === feature.feature_id)!;
+  service.organize('feature', feature.feature_id, { archived: true });
+  service.organize('scenario', scene.scenario_id, { archived: true });
+  service.organize('scenario', query.scenario.scenario_id, { archived: true });
+  service.store.close();
+
+  const moved = path.join(dir, 'moved');
+  await fs.rename(resources, moved);
+  service = new ArcService(storage, moved);
+  const reopened = await service.loadDemo();
+  assert.equal(reopened.project_id, original.project_id);
+  assert.equal(reopened.snapshot_id, original.snapshot_id);
+  assert.equal(reopened.root_path, await fs.realpath(path.join(moved, 'examples', 'showcase-demo')));
+  assert.deepEqual(service.data().projects, [reopened]);
+  assert.deepEqual(service.data().features, features);
+  assert.deepEqual(service.data().scenarios, scenarios);
+  assert.equal(service.data().runs.length, 4);
+  assert.ok(!(await service.checkFreshness(reopened.project_id)).workspace_missing);
+
+  await fs.appendFile(path.join(reopened.root_path, 'README.md'), '\n升级说明\n');
+  const upgraded = await service.loadDemo();
+  assert.equal(upgraded.project_id, original.project_id);
+  assert.notEqual(upgraded.snapshot_id, original.snapshot_id);
+  assert.deepEqual(await service.loadDemo(), upgraded);
+  const data = service.data();
+  assert.deepEqual(data.projects, [upgraded]);
+  assert.equal(data.snapshots.length, 2);
+  assert.equal(data.runs.length, 8);
+  const current = data.explanations.filter(e => e.result.binding.source_snapshot_id === upgraded.snapshot_id);
+  assert.deepEqual(new Set(current.map(e => e.scenario_id)), new Set(explanations.map(e => e.scenario_id)));
+  assert.ok(current.every(e => e.source_status === 'current'));
+  assert.deepEqual(data.project_freshness?.[upgraded.project_id].changed_files, []);
+});
+
 describe('订单履约与支付回调示例', async () => {
   const base = path.resolve('.test-data');
   await fs.mkdir(base, { recursive: true });

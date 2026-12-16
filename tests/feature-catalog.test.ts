@@ -11,8 +11,8 @@ const scopeItems=['未展开：移植层的上下文切换','堆分配策略取�
 const noAction=()=>{};
 
 function renderCatalog(unresolved_scope:string[],busy=false,addFeatureFromScope?: (item:string)=>void,{
-  pending=1,statuses=[],cancelQueued,source_status='current',
-}: {pending?:number;statuses?:string[];cancelQueued?:()=>void;source_status?:Explanation['source_status']}={}){
+  pending=1,statuses=[],cancelQueued,source_status='current',canInvokeAi=true,
+}: {pending?:number;statuses?:string[];cancelQueued?:()=>void;source_status?:Explanation['source_status'];canInvokeAi?:boolean}={}){
   const nodes=Array.from({length:pending+statuses.length},(_,i)=>({...base.nodes[0],node_id:`node-${i}`}));
   const groups=[{label:'核心能力',node_ids:nodes.slice(0,pending).map(node=>node.node_id)}];
   if(statuses.length)groups.push({label:'其他能力',node_ids:nodes.slice(pending).map(node=>node.node_id)});
@@ -27,8 +27,15 @@ function renderCatalog(unresolved_scope:string[],busy=false,addFeatureFromScope?
     runs.push({binding:{...result.binding,feature_id,scenario_id,run_id:`run-${i}`},provider_id:'codex',status,created_at:'',question:'',title:'',submission_key:'',output_path:''});
   });
   const data:WorkspaceData={projects:[],features,scenarios,revisions:[],annotations:[],runs,explanations:[explanation],providers:[],snapshots:[],codex_preferences:{model:'',reasoning_effort:'auto'},codex_models:{models:[]}};
-  return renderToStaticMarkup(React.createElement(FeatureCatalog,{explanation,data,projectId:project_id,busy,open:noAction,discover:noAction,mode:'codex',fillPending:noAction,cancelQueued,addFeatureFromScope}));
+  return renderToStaticMarkup(React.createElement(FeatureCatalog,{explanation,data,projectId:project_id,busy,canInvokeAi,open:noAction,discover:noAction,mode:'codex',fillPending:noAction,cancelQueued,addFeatureFromScope}));
 }
+
+test('demo cards stay readable while generation controls explain why they are disabled',()=>{
+  const html=renderCatalog(scopeItems,false,noAction,{canInvokeAi:false});
+  assert.doesNotMatch(html,/class="capability-card"[^>]*disabled|一键加入|补充为新功能/);
+  assert.match(html,/当前源码尚未覆盖的边界/);
+  assert.equal(html.match(/<button[^>]*disabled[^>]*title="内置示例只读[^"]*">(?:批量选择|补齐未就绪双图|生成本组)/g)?.length,3);
+});
 
 test('group generation is available only for groups with pending graphs',()=>{
   const html=renderCatalog([],false,undefined,{pending:2,statuses:['running']});

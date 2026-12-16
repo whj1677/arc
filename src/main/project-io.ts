@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { AnalysisResult, Project, Revision, Run, Scenario, Snapshot, WorkspaceData } from '../shared';
+import type { AnalysisResult, Feature, Project, ProjectFreshness, Revision, Run, Scenario, Snapshot, WorkspaceData } from '../shared';
 import { Store, id, now } from './store';
-import { readSource } from './snapshot';
+import { capture, readSource } from './snapshot';
 import { validateResult } from './validation';
 
 export interface ProjectIoHost {
@@ -11,16 +11,36 @@ export interface ProjectIoHost {
   readonly resources: string;
   data(): WorkspaceData;
   openProject(rootPath: string, fictional?: boolean, buildConfig?: string): Promise<Project>;
+  checkFreshness(projectId: string): Promise<ProjectFreshness>;
   overview(projectId: string): Scenario;
   openDiscoveredFeature(projectId: string, resultId: string, nodeId: string): { scenario: Scenario; result_id?: string };
   acceptResult(runId: string, value: unknown, semanticReview?: string, allowFollowups?: boolean): Promise<Run>;
 }
 
 export async function loadDemoProject(host: ProjectIoHost): Promise<Project> {
-  const root = path.join(host.resources, 'examples', 'showcase-demo');
-  const project = await host.openProject(root, true);
-  if (!project.overview_scenario_id) {
-    project.name = '演示 · 订单履约与支付回调';
+  const root = await fs.realpath(path.join(host.resources, 'examples', 'showcase-demo'));
+  const name = '演示 · 订单履约与支付回调';
+  const existing = host.store.all<Project>('project').find(p => p.fictional && (p.root_path.toLowerCase() === root.toLowerCase() || p.name === name));
+  const project = existing ?? await host.openProject(root, true);
+  if (project.root_path !== root) {
+    // Freshness checks follow the active snapshot's path, including after a portable move.
+    const snapshot = host.store.get<Snapshot>('snapshot', project.snapshot_id);
+    project.root_path = root;
+    host.store.transaction(() => {
+      host.store.put('project', project.project_id, project);
+      host.store.put('snapshot', project.snapshot_id, { ...snapshot, root_path: root });
+    });
+  }
+  if (existing && (await host.checkFreshness(project.project_id)).changed_files.length) {
+    const snapshot = await capture(root, project.project_id, host.directory, project.build_config);
+    project.snapshot_id = snapshot.source_snapshot_id;
+    host.store.transaction(() => {
+      host.store.put('snapshot', project.snapshot_id, snapshot);
+      host.store.put('project', project.project_id, project);
+    });
+  }
+  if (project.name !== name) {
+    project.name = name;
     host.store.put('project', project.project_id, project);
   }
   const overview = host.overview(project.project_id);
@@ -29,6 +49,13 @@ export async function loadDemoProject(host: ProjectIoHost): Promise<Project> {
   const overviewResultId = cached?.result.binding.source_snapshot_id === project.snapshot_id
     ? cached.result_id
     : await acceptDemoResult(host, project, overview, 'overview.json');
+  const scenes = host.store.all<Scenario>('scenario').filter(s => s.project_id === project.project_id && s.archived);
+  for (const feature of host.store.all<Feature>('feature')) {
+    if (feature.project_id !== project.project_id || (!feature.discovery && feature.feature_id !== overview.feature_id)) continue;
+    if (feature.archived) host.store.put('feature', feature.feature_id, { ...feature, archived: false });
+    const scene = scenes.find(s => s.feature_id === feature.feature_id && (s.scenario_id === overview.scenario_id || s.kind === 'feature_overview'));
+    if (scene) host.store.put('scenario', scene.scenario_id, { ...scene, archived: false });
+  }
   for (const key of ['order-checkout', 'payment-webhook', 'timeout-reconcile']) {
     const feature = host.openDiscoveredFeature(project.project_id, overviewResultId, `feat-${key}`);
     if (!feature.result_id) await acceptDemoResult(host, project, feature.scenario, `feature-${key}.json`);

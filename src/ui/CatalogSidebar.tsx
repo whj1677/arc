@@ -3,6 +3,7 @@ import { hasFunctionGraphs, type Explanation, type Feature, type Project, type R
 import { discoveredFeature } from '../discovered-feature';
 import { explanationFreshness } from '../freshness';
 import { compactTitle, sceneStatus } from './presentation';
+import { demoWorkspaceLabel } from './project-label';
 import { ScrollPanel } from './workbench-primitives';
 
 const api = window.arc;
@@ -64,6 +65,7 @@ export function CatalogSidebar({
   savePosition,
   action,
 }: CatalogSidebarProps) {
+  const readOnlyTitle = project?.fictional ? demoWorkspaceLabel : undefined;
   const viewButton = ([v, label]: readonly string[]) => (
     <button
       key={v}
@@ -121,8 +123,8 @@ export function CatalogSidebar({
           <details className="feature-menu">
             <summary aria-label={`管理功能 ${feature.name}`}>⋯</summary>
             <div className="feature-actions">
-              <button className="feature-menu-item" disabled={feature.archived} onClick={() => onAddScenario(feature.feature_id)}>添加场景</button>
-              <button className="feature-menu-item" disabled={feature.archived} title={feature.archived ? '先恢复已归档功能，再添加子场景' : undefined} onClick={() => onBreakdown(feature.feature_id)}>细化拆分子场景</button>
+              <button className="feature-menu-item" disabled={project?.fictional || feature.archived} title={readOnlyTitle} onClick={() => onAddScenario(feature.feature_id)}>添加场景</button>
+              <button className="feature-menu-item" disabled={project?.fictional || feature.archived} title={readOnlyTitle ?? (feature.archived ? '先恢复已归档功能，再添加子场景' : undefined)} onClick={() => onBreakdown(feature.feature_id)}>细化拆分子场景</button>
               <button className="icon" aria-label={`重命名功能 ${feature.name}`} onClick={() => onRenameFeature(feature)}>
                 ✎
               </button>
@@ -143,6 +145,8 @@ export function CatalogSidebar({
               </button>
               <button
                 className="icon"
+                disabled={project?.fictional}
+                title={readOnlyTitle}
                 aria-label={`${feature.archived ? '恢复' : '归档'}功能 ${feature.name}`}
                 onClick={() =>
                   void action(() => api.invoke('organize', { kind: 'feature', id: feature.feature_id, patch: { archived: !feature.archived } }))
@@ -211,7 +215,7 @@ export function CatalogSidebar({
           </details>
         )}
         <div className="catalog-management">
-          <button className="quiet full" onClick={onOpenFeatureModal}>
+          <button className="quiet full" disabled={project?.fictional} title={readOnlyTitle} onClick={onOpenFeatureModal}>
             ＋ 添加功能
           </button>
           <button className="quiet full" onClick={() => setArchiveVisible(!archiveVisible)}>

@@ -52,12 +52,13 @@ export function FeatureReading({result,guide:g,view,pathId,selected,focus,search
 }
 
 type DetailProps = FunctionLinks & {
+  fictional?: boolean;
   guide: ReadingGuide; result: AnalysisResult; selected: string; view: string; pathId?: string;
   onFile: (path: string) => void; onStep: (id: string) => void; onEdge?: (id: string) => void;
   onEvidence: (e: SourceEvidence) => void; askHere?: () => void;
 };
 
-export function FeatureReadingDetail({ guide, result, selected, view, pathId, onFile, onStep, onEdge, onEvidence, askHere, ...links }: DetailProps) {
+export function FeatureReadingDetail({ guide, result, fictional, selected, view, pathId, onFile, onStep, onEdge, onEvidence, askHere, ...links }: DetailProps) {
   const detail = readingObjectDetail(result, guide, selected, pathId);
   if (!detail) return <div className="fr-detail">
     <h2>{view === 'timeline' ? '步骤详情' : view === 'collaboration' ? '协作详情' : '文件详情'}</h2>
@@ -135,9 +136,9 @@ export function FeatureReadingDetail({ guide, result, selected, view, pathId, on
       <small>第 {primaryEvidence.line_start}–{primaryEvidence.line_end} 行</small>
       {primaryEvidence.note && <p>{primaryEvidence.note}</p>}
       <button className="secondary" onClick={() => onEvidence(primaryEvidence)}>查看对应代码</button>
-      <SourceEditorActions key={primaryEvidence.evidence_id} location={{
+      {!fictional && <SourceEditorActions key={primaryEvidence.evidence_id} location={{
         source_snapshot_id: primaryEvidence.source_snapshot_id, path: primaryEvidence.path, line: primaryEvidence.line_start,
-      }} />
+      }} />}
     </section>}
     {'detail' in item && item.detail.trim() && !conditions.some(c => c.text === item.detail) && <details className="fr-detail-more">
       <summary>完整说明</summary><p className="fr-detail-copy">{item.detail}</p>

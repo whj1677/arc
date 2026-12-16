@@ -14,6 +14,7 @@ import {
 } from '../src/architecture-workspace';
 import { collectInScopeFileHashes, computeEvidenceFingerprint, detectWorkspaceGitState } from '../src/main/architecture-workspace-service';
 import { architectureIpc } from '../src/main/architecture-ipc';
+import { exportDiagramFile } from '../src/main/diagram-file';
 import { ArcService } from '../src/main/service';
 import { ArcMcpBridge } from '../src/main/mcp-bridge';
 import { capture, workspaceGitDirectory } from '../src/main/snapshot';
@@ -342,6 +343,30 @@ test('a portable Showcase inside a Git-ignored release directory remains a non-G
   assert.equal(doc.branch_key, 'default');
   assert.equal(doc.update_status, 'up_to_date');
   assert.ok(doc.modules.length > 0);
+});
+
+test('demo architecture, restore and diagram export survive a missing installation directory', async t => {
+  const dir = await directory(), service = new ArcService(dir, process.cwd());
+  t.after(async () => {
+    await service.shutdown();
+    service.store.close();
+    await fs.rm(dir, {recursive:true,force:true});
+  });
+  const project = await service.loadDemo(), id = project.project_id;
+  project.root_path = path.join(dir, 'old-install', 'source-fixture');
+  service.store.put('project', id, project);
+  assert.equal(await service.getActiveArchitectureBranch(id), 'default');
+  const doc = await service.getArchitectureDocument(id);
+  assert.equal(doc.version, 1);
+  assert.equal(doc.baseline?.snapshot_id, project.snapshot_id);
+  assert.equal(doc.baseline?.dirty, false);
+  assert.ok(Object.keys(doc.baseline!.file_hashes).length);
+  assert.equal(doc.update_status, 'up_to_date');
+  assert.equal(service.restoreArchitectureVersion(id, doc.branch_key, 1).update_status, 'up_to_date');
+  await assert.rejects(service.checkArchitectureUpdates(id), /演示工程不支持检查外部工作区变更/);
+  const svg = '<svg></svg>', output = path.join(dir, 'diagram.svg');
+  await exportDiagramFile({format:'svg', suggested_name:'diagram', content_utf8:svg}, async () => output, project.root_path);
+  assert.equal(await fs.readFile(output, 'utf8'), svg);
 });
 
 test('branch seeding compares live source with frozen bytes, omits pending decisions from other branches',async t=>{

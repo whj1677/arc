@@ -3,6 +3,7 @@ import type { CodexPreferences, CodexReasoningEffortPreference, ProgramPathKey, 
 import { CodexModelSelect } from './CodexModelSelect';
 import { ExternalExecutor } from './EngineeringSections';
 import { EngineeringManagement } from './EngineeringWorkspace';
+import { demoWorkspaceLabel } from './project-label';
 import {analysisModes,type AnalysisMode} from './discovery-state';
 import './settings.css';
 
@@ -83,6 +84,7 @@ export function SettingsModal({
   onOpenBuildConfig,
   onOpenRenameScenario,
 }: SettingsModalProps) {
+  const readOnlyTitle = project?.fictional ? demoWorkspaceLabel : undefined;
   const [detecting,setDetecting]=useState(true);
   const [loggingIn,setLoggingIn]=useState(false);
   const [loginUrl,setLoginUrl]=useState('');
@@ -363,7 +365,8 @@ export function SettingsModal({
             备份 SQLite
           </button>
           <button
-            disabled={!project}
+            disabled={!project || project.fictional}
+            title={readOnlyTitle}
             onClick={() =>
               void action(async () => {
                 const value = await api.invoke('engineering_export', { project_id: projectId });
@@ -375,7 +378,8 @@ export function SettingsModal({
           </button>
           <button onClick={() => void restoreEngineering()}>恢复工程记录</button>
           <button
-            disabled={!scenario}
+            disabled={!scenario || project?.fictional}
+            title={readOnlyTitle}
             onClick={() =>
               void action(async () => {
                 const value = await api.invoke('import_result', { scenario_id: scenarioId });
@@ -388,11 +392,13 @@ export function SettingsModal({
         </div>
         {project && (
           <div className="row">
-            <button onClick={() => onOpenBuildConfig(project.build_config)}>配置构建目标 / 宏</button>
+            <button disabled={project.fictional} title={readOnlyTitle} onClick={() => onOpenBuildConfig(project.build_config)}>配置构建目标 / 宏</button>
             {scenario && (
               <>
                 <button onClick={() => onOpenRenameScenario(scenario.title)}>重命名场景</button>
                 <button
+                  disabled={project.fictional}
+                  title={readOnlyTitle}
                   onClick={() =>
                     void action(
                       () => api.invoke('organize', { kind: 'scenario', id: scenarioId, patch: { archived: !scenario.archived } }),

@@ -279,6 +279,7 @@ export class ArcService {
   }
 
   async refineDevelopmentGoal(projectId: string, goal: string, nonGoals: string[], engine: GoalRefinement['engine']): Promise<GoalRefinement> {
+    if (this.store.get<Project>('project', projectId).fictional) throw Error('演示工程不支持润色或派发开发需求');
     const started = Date.now();
     if (engine !== 'codex' && engine !== 'dsh') throw Error('提示词优化引擎无效。');
     if (!Array.isArray(nonGoals) || nonGoals.length > 40) throw Error('不改范围最多可选择 40 项。');
@@ -317,11 +318,11 @@ export class ArcService {
     const projectId = id('project');
     const controller = new AbortController();
     this.indexing.set(projectId, controller);
-    this.emit({ type: 'indexing', project_id: projectId, project_name: path.basename(real), root_path: real, count: 0 });
+    const progress = (count: number) => this.emit({ type: 'indexing', project_id: projectId,
+      project_name: fictional ? '内置示例' : path.basename(real), root_path: fictional ? undefined : real, count });
+    progress(0);
     try {
-      const snapshot = await capture(real, projectId, this.directory, buildConfig, controller.signal, n =>
-        this.emit({ type: 'indexing', project_id: projectId, project_name: path.basename(real), root_path: real, count: n }),
-      );
+      const snapshot = await capture(real, projectId, this.directory, buildConfig, controller.signal, progress);
       const project: Project = {
         project_id: projectId,
         name: path.basename(real),
@@ -721,8 +722,9 @@ export class ArcService {
   }
 
   async refresh(projectId: string, buildConfig?: string) {
-    if (isWorkspaceUnbound(this.store, projectId)) throw Error('恢复的工程尚未重新绑定本机目录，请先重新绑定工作区后再刷新快照');
     const project = this.store.get<Project>('project', projectId);
+    if (project.fictional) throw Error('演示工程不支持刷新源码或修改构建条件');
+    if (isWorkspaceUnbound(this.store, projectId)) throw Error('恢复的工程尚未重新绑定本机目录，请先重新绑定工作区后再刷新快照');
     const controller = new AbortController();
     if (this.indexing.has(projectId)) throw new Error('工程索引尚未结束');
     this.indexing.set(projectId, controller);

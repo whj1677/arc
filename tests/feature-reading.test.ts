@@ -145,16 +145,20 @@ test('structured walkthrough detail projects real step facts without inventing s
    ],
   },
  };
- const html=renderToStaticMarkup(React.createElement(FeatureReadingDetail,{
-  guide:rich.reading_guide!,result:rich,selected:'step:input',view:'timeline',pathId:'draft',
+ const renderDetail=(fictional:boolean)=>renderToStaticMarkup(React.createElement(FeatureReadingDetail,{
+  guide:rich.reading_guide!,result:rich,fictional,selected:'step:input',view:'timeline',pathId:'draft',
   onFile:()=>{},onStep:()=>{},onEvidence:()=>{},askHere:()=>{},
  }));
+ const html=renderDetail(false);
  assert.ok(html.includes('当前选中步骤'));
  assert.ok(html.includes('执行条件')&&html.includes('预充周期检查'));
  assert.ok(html.includes('读取与改变')&&html.includes('电压反馈')&&html.includes('运行状态'));
  assert.ok(html.includes('还没查清')&&html.includes('超时后是否允许自动重试？'));
  assert.ok(html.includes('源码依据')&&html.includes('查看对应代码')&&html.includes('更多依据'));
  assert.ok(html.includes('在编辑器中打开'));
+ const demo=renderDetail(true);
+ assert.match(demo,/查看对应代码/);
+ assert.doesNotMatch(demo,/在编辑器中打开/);
 
  const sparseNode={...node,execution_context:{...node.execution_context,kind:'unknown' as const,status:'unknown' as const,label:'',evidence_ids:[],claim_ids:[]},inputs:[],outputs:[]};
  const sparse:AnalysisResult={...result,nodes:[sparseNode],edges:[],gaps:[],claims:[]};

@@ -1,6 +1,6 @@
 import React from 'react';
 import type {Project} from '../shared';
-import {projectLabel} from './project-label';
+import {demoWorkspaceLabel,projectLabel} from './project-label';
 import {closePopovers} from './workbench-primitives';
 
 export type WorkbenchView='overview'|'walk'|'materials'|'engineering';
@@ -57,9 +57,9 @@ export function WorkbenchNavigation({projects,projectId,active,collapsed,onToggl
       <div className="workbench-section-label"><span>当前工程</span><span>{projects.length}</span></div>
       <div className="workbench-project-row">
       <label className="workbench-project">
-        <select aria-label="当前工程" title={current?.root_path||'选择本地工程'} value={projectId} disabled={!projects.length} onChange={event=>onProject(event.target.value)}>
+        <select aria-label="当前工程" title={current?.fictional?demoWorkspaceLabel:current?.root_path||'选择本地工程'} value={projectId} disabled={!projects.length} onChange={event=>onProject(event.target.value)}>
           {!current&&<option value="" disabled hidden>选择工程</option>}
-          {projects.map(project=><option key={project.project_id} value={project.project_id} title={project.root_path}>{projectLabel(project)}</option>)}
+          {projects.map(project=><option key={project.project_id} value={project.project_id} title={project.fictional?demoWorkspaceLabel:project.root_path}>{projectLabel(project)}</option>)}
         </select>
         <svg className="workbench-project-caret" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M4.5 6.2 8 9.7l3.5-3.5"/>
@@ -85,7 +85,7 @@ export function WorkbenchNavigation({projects,projectId,active,collapsed,onToggl
         </div>
       </details>
       </div>
-      <small className="workbench-project-meta"><i aria-hidden="true"/>{current?current.fictional?'示例工程':'本机工作区':'尚未选择工程'}</small>
+      <small className="workbench-project-meta"><i aria-hidden="true"/>{current?current.fictional?demoWorkspaceLabel:'本机工作区':'尚未选择工程'}</small>
     </div>
     <nav className="workbench-primary-nav" aria-label="主要导航">
       {navigationGroups.map(group=><section className="workbench-nav-group" key={group.label}><h2>{group.label}{group.label==='协作开发'&&<span className="workbench-beta">Beta</span>}</h2>{group.items.map(item=><button type="button" key={item.view} title={item.label} aria-label={item.label} aria-current={active===item.view?'page':undefined} onClick={()=>onNavigate(item.view)}>
